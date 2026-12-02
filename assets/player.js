@@ -1,157 +1,20 @@
 "use strict";
-(() => {
-  const API = "https://wolfpacktv.wolfpacktv.workers.dev";
-  const $ = id => document.getElementById(id);
-  const els = {channel:$("channel"),load:$("load"),refresh:$("refresh"),clock:$("clock"),player:$("player"),onAir:$("onAir"),status:$("status"),play:$("play"),external:$("external"),guide:$("guideItems"),station:$("stationName")};
-  let active = null;
-  let serverNow = 0;
-  let requestSeq = 0;
-
-  function channelNumber() {
-    const number = Number(els.channel.value);
-    return Number.isInteger(number) && number >= 1 && number <= 9999 ? number : null;
-  }
-  function toMs(value) {
-    if (typeof value === "number" && Number.isFinite(value)) return value < 100000000000 ? value * 1000 : value;
-    if (typeof value === "string" && /^\d+$/.test(value)) return toMs(Number(value));
-    if (typeof value === "string") return Date.parse(value);
-    return NaN;
-  }
-  function windowOf(slot) {
-    return {
-      start:toMs(slot.startMs ?? slot.start ?? slot.startsAt),
-      end:toMs(slot.endMs ?? slot.end ?? slot.endsAt)
-    };
-  }
-  function titleOf(slot) {
-    return String(slot.title || slot.programTitle || slot.name || slot.episodeTitle || "Untitled program");
-  }
-  function videoIdOf(slot) {
-    for(const entry of [slot.youtubeId,slot.videoId,slot.id,slot.youtubeVideoId]) {
-      if(typeof entry === "string" && /^[a-zA-Z0-9_-]{11}$/.test(entry)) return entry;
-      if(typeof entry === "string") {
-        const match = entry.match(/(?:v=|youtu\.be\/|embed\/)([a-zA-Z0-9_-]{11})/);
-        if(match) return match[1];
-      }
-    }
-    return null;
-  }
-  function clock(ms) {
-    if(!Number.isFinite(ms)) return "Time unavailable";
-    return new Intl.DateTimeFormat(undefined,{hour:"numeric",minute:"2-digit"}).format(new Date(ms));
-  }
-  function setStatus(message, isError=false) {
-    els.status.textContent = message;
-    els.status.style.borderLeftColor = isError ? "#e33" : "#e64051";
-  }
-  function setEmpty(message) {
-    els.player.classList.add("empty");
-    els.player.replaceChildren();
-    const div=document.createElement("div");
-    div.className="placeholder";
-    div.textContent=message;
-    els.player.append(div);
-  }
-  function setWatchable(slot) {
-    active = slot || null;
-    const id = slot ? videoIdOf(slot) : null;
-    els.play.disabled=!id;
-    els.external.hidden=!id;
-    if (id) els.external.href="https://www.youtube.com/watch?v="+encodeURIComponent(id);
-    else els.external.removeAttribute("href");
-  }
-  function playNow() {
-    if(!active) return;
-    const id=videoIdOf(active);
-    if(!id) return;
-    const {start,end}=windowOf(active);
-    const now=serverNow || Date.now();
-    const elapsed=Number.isFinite(start) ? Math.max(0,Math.floor((now-start)/1000)) : 0;
-    const url=new URL("https://www.youtube-nocookie.com/embed/"+encodeURIComponent(id));
-    url.searchParams.set("autoplay","1");
-    url.searchParams.set("controls","1");
-    url.searchParams.set("playsinline","1");
-    url.searchParams.set("rel","0");
-    if(elapsed>0 && (!Number.isFinite(end)||now<end)) url.searchParams.set("start",String(elapsed));
-    const iframe=document.createElement("iframe");
-    iframe.title="WolfpackTV: "+titleOf(active);
-    iframe.src=url.toString();
-    iframe.allow="accelerometer; autoplay; encrypted-media; gyroscope; picture-in-picture; web-share";
-    iframe.allowFullscreen=true;
-    iframe.referrerPolicy="strict-origin-when-cross-origin";
-    els.player.classList.remove("empty");
-    els.player.replaceChildren(iframe);
-    setStatus("Player loaded. If playback is blocked by the video owner or TV browser, use Open on YouTube.");
-  }
-  function showGuide(slots,now) {
-    els.guide.replaceChildren();
-    if (!slots.length) {
-      const p=document.createElement("p");p.className="help";p.textContent="No programs were returned for this channel and time window.";els.guide.append(p);return;
-    }
-    for(const slot of slots.slice(0,25)) {
-      const {start,end}=windowOf(slot);
-      const isCurrent=Number.isFinite(start)&&Number.isFinite(end)&&start<=now&&end>now;
-      const row=document.createElement("div");row.className="guide-item";
-      const name=document.createElement("strong");name.textContent=(isCurrent?"● ON NOW · ":"")+titleOf(slot);
-      if(isCurrent)name.style.color="#ff5660";
-      const time=document.createElement("small");time.textContent=clock(start)+" – "+clock(end);
-      row.append(name,time);els.guide.append(row);
-    }
-  }
-  async function tune() {
-    const channel=channelNumber();
-    if(channel===null){setStatus("Enter a valid channel number (1–9999).",true);return;}
-    const seq=++requestSeq;
-    els.station.textContent="Channel "+channel;
-    els.onAir.textContent="Loading channel "+channel+"…";
-    els.guide.replaceChildren();
-    setWatchable(null);
-    setEmpty("Loading the live schedule…");
-    setStatus("Contacting the WolfpackTV schedule service…");
-    const url=new URL(API+"/schedule/"+encodeURIComponent(channel));
-    url.searchParams.set("fromMs",String(Date.now()));
-    url.searchParams.set("hours","8");
-    try{
-      const response=await fetch(url.toString(),{headers:{"Accept":"application/json"},cache:"no-store"});
-      const raw=await response.text();
-      if(seq!==requestSeq)return;
-      if(!response.ok)throw new Error("Schedule service returned HTTP "+response.status+". "+raw.slice(0,150));
-      let data;
-      try{data=JSON.parse(raw);}catch{throw new Error("Schedule endpoint did not return JSON.");}
-      const slots=(Array.isArray(data)?data:Array.isArray(data.slots)?data.slots:Array.isArray(data.schedule)?data.schedule:[])
-        .filter(s=>s&&typeof s==="object")
-        .sort((a,b)=>windowOf(a).start-windowOf(b).start);
-      const candidate=toMs(data.serverNowMs??data.serverTimeMs??Date.now());
-      serverNow=Number.isFinite(candidate)?candidate:Date.now();
-      els.clock.textContent="Guide clock: "+clock(serverNow);
-      showGuide(slots,serverNow);
-      const playing=slots.find(slot=>{const t=windowOf(slot);return Number.isFinite(t.start)&&Number.isFinite(t.end)&&t.start<=serverNow&&serverNow<t.end;});
-      if(playing){
-        els.onAir.textContent=titleOf(playing);
-        setWatchable(playing);
-        setEmpty("Now showing: "+titleOf(playing)+". Press Play current program to begin.");
-        const id=videoIdOf(playing);
-        setStatus(id ? "Live program found. Press Play current program." : "Live program found, but the schedule does not contain a recognized YouTube video ID.",!id);
-      }else{
-        els.onAir.textContent="No current program on channel "+channel;
-        setEmpty("No program is currently scheduled.");
-        setStatus("The schedule request succeeded, but no active slot was found. Try another channel or refresh.");
-      }
-      const currentUrl=new URL(location.href);currentUrl.searchParams.set("channel",String(channel));history.replaceState(null,"",currentUrl.toString());
-    }catch(err){
-      if(seq!==requestSeq)return;
-      els.onAir.textContent="Channel "+channel+" unavailable";
-      setEmpty("Unable to load the current schedule.");
-      setStatus("Could not read channel "+channel+": "+err.message+". The Worker might be unavailable or blocking this browser request.",true);
-    }
-  }
-  els.load.addEventListener("click",tune);
-  els.refresh.addEventListener("click",tune);
-  els.play.addEventListener("click",playNow);
-  els.channel.addEventListener("keydown",e=>{if(e.key==="Enter")tune();});
-  document.querySelectorAll("[data-channel]").forEach(button=>button.addEventListener("click",()=>{els.channel.value=button.dataset.channel;tune();}));
-  const initial=new URLSearchParams(location.search).get("channel");
-  if(initial && /^\d{1,4}$/.test(initial))els.channel.value=initial;
-  tune();
-  setInterval(tune,120000);
+(()=>{
+const API="https://wolfpacktv.wolfpacktv.workers.dev", $=id=>document.getElementById(id);
+let roster=[],station=null,slots=[],anchor=0,stamp=0,seq=0,loading=false,enabled=false,key="",revision="";
+const now=()=>anchor+performance.now()-stamp;
+const clock=t=>new Date(t).toLocaleTimeString("en-US",{timeZone:"America/Chicago",hour:"numeric",minute:"2-digit"});
+const status=t=>$("status").textContent=t;
+function empty(t){$("player").classList.add("empty");const d=document.createElement("div");d.className="placeholder";d.textContent=t;$("player").replaceChildren(d);}
+async function get(path){const r=await fetch(API+path,{cache:"no-store",credentials:"omit",signal:AbortSignal.timeout(10000)});if(!r.ok)throw Error("Worker HTTP "+r.status);return r.json();}
+function media(x,t){if(!x||t>=x.contentEndMs)return null;if(x.source==="youtube"&&/^[\w-]{11}$/.test(x.id))return {type:"youtube",url:"https://www.youtube.com/embed/"+x.id+"?autoplay=1&playsinline=1&start="+Math.max(0,Math.floor((t-x.startMs)/1000))};if(x.source==="archive"&&typeof x.url==="string"&&x.url.startsWith("https://archive.org/download/"))return {type:"archive",url:x.url};return null;}
+function tick(){if(!station)return;if(!stamp||performance.now()-stamp>90000){slots=[];key="";empty("Waiting for a fresh shared schedule");$("onAir").textContent="Schedule unavailable";$("guideItems").replaceChildren();$("play").disabled=true;$("external").hidden=true;return;}
+const t=now(),x=slots.find(s=>s.startMs<=t&&t<s.endMs),m=media(x,t),k=JSON.stringify([station.number,x?.startMs,x?.id,x?.url,m?.type,enabled]);
+$("clock").textContent="Guide clock: "+clock(t)+" CT";$("onAir").textContent=x?.title||"No current listing";$("play").disabled=!m;$("external").hidden=m?.type!=="youtube";if(m?.type==="youtube")$("external").href="https://www.youtube.com/watch?v="+x.id;
+if(k!==key){key=k;if(!m||!enabled)empty(m?"Press Play current program":x&&t>=x.contentEndMs?"Station break":"No playable listing");else{const el=document.createElement(m.type==="youtube"?"iframe":"video");el.src=m.url;el.title=x.title;if(m.type==="youtube"){el.allow="autoplay; encrypted-media; fullscreen; picture-in-picture";el.allowFullscreen=true;el.referrerPolicy="strict-origin-when-cross-origin";}else{el.controls=true;el.autoplay=true;el.playsInline=true;el.addEventListener("loadedmetadata",()=>{el.currentTime=Math.max(0,(now()-x.startMs)/1000);el.play().catch(()=>{});},{once:true});}$("player").classList.remove("empty");$("player").replaceChildren(el);}}
+$("guideItems").replaceChildren(...slots.filter(s=>s.endMs>t).slice(0,25).map(s=>{const d=document.createElement("div");d.className="guide-item";const b=document.createElement("strong"),sm=document.createElement("small");b.textContent=(s===x?"● ON NOW · ":"")+s.title;sm.textContent=clock(s.startMs)+" – "+clock(s.endMs)+" CT";d.append(b,sm);return d;}));}
+async function refresh(change=false){if(!station||loading&&!change)return;const ticket=++seq,s=station;loading=true;if(change){slots=[];stamp=0;key="";tick();}try{const a=performance.now(),j=await get("/schedule/"+s.number+"?hours=6"),b=performance.now();if(ticket!==seq)return;if(j.schema!==1||j.channel!==s.number||j.channelId!==s.id||j.privateTest||!j.revision||!Number.isFinite(j.serverNowMs)||!Array.isArray(j.slots))throw Error("Schedule identity mismatch");let end=-Infinity;for(const x of j.slots){if(![x.startMs,x.endMs,x.contentEndMs].every(Number.isFinite)||x.startMs<end||x.contentEndMs<=x.startMs||x.endMs<x.contentEndMs)throw Error("Invalid schedule slot");end=x.endMs;}slots=j.slots;anchor=j.serverNowMs+(b-a)/2;stamp=b;revision=j.revision;status("Shared schedule · "+revision);tick();}catch(e){if(ticket===seq)status(e.message);}finally{if(ticket===seq)loading=false;}}
+async function tune(){try{if(!roster.length){const j=await get("/stations");if(j.schema!==1||!Array.isArray(j.stations))throw Error("Roster schema mismatch");roster=j.stations.filter(s=>s.active!==false);}const n=Number($("channel").value),s=roster.find(s=>s.number===n);if(!s)throw Error("Channel unavailable");station=s;$("stationName").textContent="CH "+s.display+" — "+s.name;await refresh(true);}catch(e){status(e.message);}}
+$("load").onclick=tune;$("refresh").onclick=()=>refresh();$("play").onclick=()=>{enabled=true;key="";tick();};$("channel").onkeydown=e=>{if(e.key==="Enter")tune();};document.querySelectorAll("[data-channel]").forEach(b=>b.onclick=()=>{$("channel").value=b.dataset.channel;tune();});const initial=new URLSearchParams(location.search).get("channel");if(initial&&/^\d{1,4}$/.test(initial))$("channel").value=initial;
+setInterval(tick,1000);setInterval(()=>refresh(),30000);document.addEventListener("visibilitychange",()=>{if(!document.hidden)refresh();});tune();
 })();
