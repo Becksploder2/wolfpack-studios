@@ -4,13 +4,29 @@ const API="https://wolfpacktv.wolfpacktv.workers.dev", $=id=>document.getElement
 let roster=[],station=null,slots=[],anchor=0,stamp=0,seq=0,loading=false,enabled=true,key="",revision="",yt=null,ytReady=false,mediaSeq=0,watchdog=null,apiPromise=null;
 const playbackNote=document.createElement("p");playbackNote.className="help";playbackNote.setAttribute("role","status");$("status").insertAdjacentElement("afterend",playbackNote);
 const playbackStatus=t=>playbackNote.textContent=t;
+let englishCaptions=false;
+const language=document.createElement("div");
+const captionLabel=document.createElement("label");
+const captionToggle=document.createElement("input");
+captionToggle.type="checkbox";
+try{englishCaptions=localStorage.getItem("wptvEnglishCaptions")==="1";}catch{}
+captionToggle.checked=englishCaptions;
+captionLabel.append(captionToggle,document.createTextNode(" Prefer English subtitles"));
+language.append(captionLabel);
+const audioHelp=document.createElement("p");
+audioHelp.className="help";
+audioHelp.textContent="Audio: use the video player's settings to select English audio or auto-translated captions when offered. AI dubbing is not available.";
+language.append(audioHelp);
+playbackNote.insertAdjacentElement("afterend",language);
+captionToggle.onchange=()=>{englishCaptions=captionToggle.checked;try{localStorage.setItem("wptvEnglishCaptions",englishCaptions?"1":"0");}catch{}key="";tick();};
+
 const now=()=>anchor+performance.now()-stamp;
 const clock=t=>new Date(t).toLocaleTimeString("en-US",{timeZone:"America/Chicago",hour:"numeric",minute:"2-digit"});
 const status=t=>$("status").textContent=t;
 function resetMedia(){mediaSeq++;clearTimeout(watchdog);watchdog=null;ytReady=false;if(yt){try{yt.destroy();}catch{}yt=null;}$("play").textContent="▶ Play current program";playbackStatus("");}
 function empty(t){$("player").classList.add("empty");const d=document.createElement("div");d.className="placeholder";d.textContent=t;$("player").replaceChildren(d);}
 async function get(path){const r=await fetch(API+path,{cache:"no-store",credentials:"omit",signal:AbortSignal.timeout(10000)});if(!r.ok)throw Error("Worker HTTP "+r.status);return r.json();}
-function media(x,t){if(!x||t>=x.contentEndMs)return null;if(x.source==="youtube"&&/^[\w-]{11}$/.test(x.id))return {type:"youtube",url:"https://www.youtube.com/embed/"+x.id+"?autoplay=1&mute=0&controls=1&playsinline=1&enablejsapi=1&origin="+encodeURIComponent(location.origin)+"&start="+Math.max(0,Math.floor((t-x.startMs)/1000))};if(x.source==="archive"&&typeof x.url==="string"&&x.url.startsWith("https://archive.org/download/"))return {type:"archive",url:x.url};return null;}
+function media(x,t){if(!x||t>=x.contentEndMs)return null;if(x.source==="youtube"&&/^[\w-]{11}$/.test(x.id))return {type:"youtube",url:"https://www.youtube.com/embed/"+x.id+"?autoplay=1&mute=0&controls=1&playsinline=1&enablejsapi=1&origin="+encodeURIComponent(location.origin)+(englishCaptions?"&cc_load_policy=1&cc_lang_pref=en":"")+"&start="+Math.max(0,Math.floor((t-x.startMs)/1000))};if(x.source==="archive"&&typeof x.url==="string"&&x.url.startsWith("https://archive.org/download/"))return {type:"archive",url:x.url};return null;}
 function youtubeAPI(){
 if(window.YT?.Player)return Promise.resolve(window.YT);
 if(apiPromise)return apiPromise;
@@ -37,7 +53,7 @@ onError:e=>{if(!active())return;clearTimeout(watchdog);ytReady=false;$("play").t
 }).catch(()=>{if(active())playbackStatus("YouTube player controls could not initialize. Try the controls inside the video, retry Play, or Open on YouTube.");});
 }
 function tick(){if(!station)return;if(!stamp||performance.now()-stamp>90000){slots=[];if(key){key="";resetMedia();}empty("Waiting for a fresh shared schedule");$("onAir").textContent="Schedule unavailable";$("guideItems").replaceChildren();$("play").disabled=true;$("external").hidden=true;return;}
-const t=now(),x=slots.find(s=>s.startMs<=t&&t<s.endMs),m=media(x,t),k=JSON.stringify([station.number,x?.startMs,x?.id,x?.url,m?.type,enabled]);
+const t=now(),x=slots.find(s=>s.startMs<=t&&t<s.endMs),m=media(x,t),k=JSON.stringify([station.number,x?.startMs,x?.id,x?.url,m?.type,enabled,englishCaptions]);
 $("clock").textContent="Guide clock: "+clock(t)+" CT";$("onAir").textContent=x?.title||"No current listing";$("play").disabled=!m;$("external").hidden=m?.type!=="youtube";if(m?.type==="youtube")$("external").href="https://www.youtube.com/watch?v="+x.id;
 if(k!==key){resetMedia();key=k;if(!m||!enabled)empty(m?"Press Play current program":x&&t>=x.contentEndMs?"Station break":"No playable listing");else{const el=document.createElement(m.type==="youtube"?"iframe":"video");el.src=m.url;el.title=x.title;if(m.type==="youtube"){el.allow="autoplay; encrypted-media; fullscreen; picture-in-picture";el.allowFullscreen=true;el.referrerPolicy="strict-origin-when-cross-origin";}else{el.controls=true;el.autoplay=true;el.muted=false;el.playsInline=true;el.addEventListener("loadedmetadata",()=>{el.currentTime=Math.max(0,(now()-x.startMs)/1000);el.play().catch(()=>playbackStatus('Browser blocked autoplay. Press Play to start with sound.'));},{once:true});}$("player").classList.remove("empty");$("player").replaceChildren(el);if(m.type==="youtube")attachYouTube(el,x);else{el.addEventListener("playing",()=>playbackStatus("Playing live program."));el.addEventListener("error",()=>playbackStatus("Archive video failed to play; try retuning."));}}}
 $("guideItems").replaceChildren(...slots.filter(s=>s.endMs>t).slice(0,25).map(s=>{const d=document.createElement("div");d.className="guide-item";const b=document.createElement("strong"),sm=document.createElement("small");b.textContent=(s===x?"● ON NOW · ":"")+s.title;sm.textContent=clock(s.startMs)+" – "+clock(s.endMs)+" CT";d.append(b,sm);return d;}));}
