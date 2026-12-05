@@ -21,18 +21,23 @@ function config(env) {
   const validMode=mode==="sandbox"||mode==="live";
   const origin=env.STORE_ORIGIN;
   let validOrigin=false;try{const u=new URL(origin);validOrigin=u.protocol==="https:"&&u.origin===origin;}catch{}
-  const configured=validMode&&validOrigin&&!!env.PAYPAL_CLIENT_ID&&!!env.PAYPAL_CLIENT_SECRET&&!!env.PAYPAL_MERCHANT_ID&&!!env.DB&&!!env.FILES;
+  // A sandbox business email is also a PayPal-supported payee identifier.
+  // Live purchases still require a verified merchant ID.
+  const merchant=String(env.PAYPAL_MERCHANT_ID||"");
+  const email=String(env.PAYPAL_SANDBOX_MERCHANT_EMAIL||"");
+  const expectedPayee=merchant?{merchant_id:merchant}:mode==="sandbox"&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)?{email_address:email.toLowerCase()}:null;
+  const configured=validMode&&validOrigin&&!!env.PAYPAL_CLIENT_ID&&!!env.PAYPAL_CLIENT_SECRET&&!!expectedPayee&&!!env.DB&&!!env.FILES;
   const enabled=configured&&env.CHECKOUT_ENABLED==="true"&&(mode==="sandbox"||env.LIVE_SALES_APPROVED==="true");
-  return {mode,origin,configured,enabled,api:mode==="live"?"https://api-m.paypal.com":"https://api-m.sandbox.paypal.com"};
+  return {mode,origin,configured,enabled,expectedPayee,api:mode==="live"?"https://api-m.paypal.com":"https://api-m.sandbox.paypal.com"};
 }
 const fileKey=(p,c)=>c.mode==="sandbox"?"sandbox/sample.zip":p.key;
 const filename=(p,c)=>c.mode==="sandbox"?"Wolfpack-Sandbox-Sample.zip":p.filename;
 function product(sku){return Object.hasOwn(PRODUCTS,sku)?PRODUCTS[sku]:null;}
 function priceMatches(a,p){return a?.currency_code===p.currency&&a?.value===p.amount;}
-function validateOrder(o,row,p,merchant){
+function validateOrder(o,row,p,expectedPayee){
   const unit=o?.purchase_units?.[0];
   return o?.id===row.order_id && o.intent==="CAPTURE" && o.purchase_units?.length===1 &&
-    unit.reference_id===row.sku && unit.invoice_id===row.invoice_id && unit.payee?.merchant_id===merchant && priceMatches(unit.amount,p);
+    unit.reference_id===row.sku && unit.invoice_id===row.invoice_id && (expectedPayee?.merchant_id ? unit.payee?.merchant_id===expectedPayee.merchant_id : typeof unit.payee?.email_address==="string" && unit.payee.email_address.toLowerCase()===expectedPayee?.email_address) && priceMatches(unit.amount,p);
 }
 function completedCapture(o,p){
   const captures=o?.purchase_units?.[0]?.payments?.captures;
@@ -89,7 +94,7 @@ export function makeWorker(fetcher=(...args)=>fetch(...args)){
      const api=await paypal(env,cfg,fetcher);
      const order=await api("/v2/checkout/orders",{method:"POST",idempotency:invoice,body:{
        intent:"CAPTURE",purchase_units:[{reference_id:sku,invoice_id:invoice,description:p.name,
-         payee:{merchant_id:env.PAYPAL_MERCHANT_ID},amount:{currency_code:p.currency,value:p.amount}}],
+         payee:cfg.expectedPayee,amount:{currency_code:p.currency,value:p.amount}}],
        payment_source:{paypal:{experience_context:{brand_name:"Wolfpack Studios",shipping_preference:"NO_SHIPPING",user_action:"PAY_NOW",return_url:cfg.origin+"/return",cancel_url:cfg.origin+"/cancel"}}}
      }});
      const link=approvalLink(order,cfg);if(!orderPattern.test(order.id)||!link)throw new Error("Invalid approval link");
@@ -113,12 +118,12 @@ export function makeWorker(fetcher=(...args)=>fetch(...args)){
      const p=product(row.sku);if(!p)return fail(404,"Product unavailable.");
      const api=await paypal(env,cfg,fetcher),path="/v2/checkout/orders/"+id;
      let order=await api(path);
-     if(!validateOrder(order,row,p,env.PAYPAL_MERCHANT_ID))return fail(409,"Order details did not match. No download was authorized.");
+     if(!validateOrder(order,row,p,cfg.expectedPayee))return fail(409,"Order details did not match. No download was authorized.");
      if(order.status==="APPROVED"){
        if(!cfg.enabled||!(await env.FILES.head(fileKey(p,cfg))))return fail(503,"Checkout is paused or the download is missing. Payment was not captured by this request.");
        try{await api(path+"/capture",{method:"POST",idempotency:"capture-"+id,body:{}});}catch{/* reconcile after an ambiguous capture result */}
        order=await api(path);
-       if(!validateOrder(order,row,p,env.PAYPAL_MERCHANT_ID))return fail(409,"Order details did not match.");
+       if(!validateOrder(order,row,p,cfg.expectedPayee))return fail(409,"Order details did not match.");
      }
      const capture=completedCapture(order,p);
      if(!capture)return page("Payment not confirmed",`<p>Payment is not completed. No download was authorized. If PayPal is still processing, check again.</p>${form("/verify",id,"Check payment status")}`,202);
