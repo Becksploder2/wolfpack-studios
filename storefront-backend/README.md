@@ -18,15 +18,17 @@ The tests use a real in-memory SQLite schema and mock PayPal/R2 responses. They 
 
 ## One-time sandbox setup
 
+Windows shortcut: run `powershell -ExecutionPolicy Bypass -File .\SETUP-SANDBOX.ps1` from this directory after signing into Wrangler. This helper accepts the sandbox business email or merchant ID, creates/reuses separate sandbox resources, uploads a dummy ZIP and prompts for the API credentials privately. It does not enable production sales. The following steps are the manual equivalent.
+
 Use your Cloudflare account, independent of the existing WolfpackTV worker. Wrangler CLI uses separate resources.
-1. In PayPal Developer Dashboard (https://developer.paypal.com/dashboard/), use **Sandbox** Apps & Credentials. Create/select a sandbox REST application owned by the sandbox business account; note its client ID, secret and business merchant ID. The hosted-button client ID does not establish a REST application secret. Create/select a sandbox personal buyer account for testing.
+1. In PayPal Developer Dashboard (https://developer.paypal.com/dashboard/), use **Sandbox** Apps & Credentials. Create/select a sandbox REST application owned by the sandbox business account; note its client ID, secret and business merchant ID or sandbox business email. The hosted-button client ID does not establish a REST application secret. Create/select a sandbox personal buyer account for testing.
 2. From the repository branch, enter this directory and authenticate with Wrangler locally (`npx wrangler login`). Do not paste passwords or secrets into chat or commit them.
 3. Create sandbox D1 and R2 (if already created, reuse them):
    ```
    npx wrangler d1 create wolfpack-store-sandbox
    npx wrangler r2 bucket create wolfpack-store-sandbox
    ```
-   Fill the sandbox database ID and PayPal sandbox merchant ID in `wrangler.toml`. Keep the R2 bucket private: no public URL or custom public domain. Enable R2 in Cloudflare if required; review plan and charges before doing so.
+   Fill the sandbox database ID and PayPal sandbox merchant ID in `wrangler.toml`; alternatively leave PAYPAL_MERCHANT_ID empty and set PAYPAL_SANDBOX_MERCHANT_EMAIL to the associated sandbox business email. Keep the R2 bucket private: no public URL or custom public domain. Enable R2 in Cloudflare if required; review plan and charges before doing so.
 4. Apply schema and upload a **dummy** ZIP:
    ```
    npx wrangler d1 execute wolfpack-store-sandbox --remote --file=schema.sql
