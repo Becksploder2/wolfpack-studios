@@ -26,8 +26,8 @@ function setup(overrides={}){
  };
  const worker=makeWorker(fetcher);
  let cookie="";
- async function request(path,{method="GET",form,own=true,requestOrigin=origin}={}){
-    const headers={};if(own&&cookie)headers.Cookie=cookie;if(method==="POST"){headers.Origin=requestOrigin;headers["Content-Type"]="application/x-www-form-urlencoded";}
+ async function request(path,{method="GET",form,own=true,requestOrigin=origin,fetchSite,fetchMode}={}){
+    const headers={};if(own&&cookie)headers.Cookie=cookie;if(method==="POST"){if(requestOrigin!==null)headers.Origin=requestOrigin;if(fetchSite)headers["Sec-Fetch-Site"]=fetchSite;if(fetchMode)headers["Sec-Fetch-Mode"]=fetchMode;headers["Content-Type"]="application/x-www-form-urlencoded";}
     return worker.fetch(new Request(origin+path,{method,headers,body:form?new URLSearchParams(form):undefined}),env);
  }
  async function start(){const r=await request("/start",{method:"POST",form:{sku:"letterlocked",amount:"0.01"}});assert.equal(r.status,303);assert.match(r.headers.get("Location"),/sandbox.paypal.com/);assert.match(r.headers.get("Set-Cookie"),/Secure; HttpOnly; SameSite=Lax/);cookie=r.headers.get("Set-Cookie").split(";")[0];return r;}
@@ -49,3 +49,5 @@ test("logged browser can recover order list",async()=>{const s=setup();await s.s
 
 test("sandbox merchant email is accepted and strictly matched; live requires merchant ID",async()=>{const env={PAYPAL_MERCHANT_ID:"",PAYPAL_SANDBOX_MERCHANT_EMAIL:"sb-seller@business.example.com"}; const s=setup(env);await s.start();assert.equal((await s.verify()).status,200);const t=setup(env);await t.start();t.set({payeeEmail:"sb-other@business.example.com"});assert.equal((await t.verify()).status,409);assert.equal(t.counts().captures,0);const live=setup({...env,PAYPAL_MODE:"live",LIVE_SALES_APPROVED:"true"});assert.equal((await live.request("/start",{method:"POST",form:{sku:"letterlocked"}})).status,503);});
 test("sandbox health exposes only boolean readiness, not credentials",async()=>{const s=setup();const health=await (await s.request("/health")).json();assert.equal(health.checkoutEnabled,true);assert.equal(health.checks.sampleAvailable,true);assert.equal(Object.values(health.checks).every(x=>typeof x==="boolean"),true);assert.equal(JSON.stringify(health).includes('"secret"'),false);const missing=setup({PAYPAL_CLIENT_SECRET:""});const bad=await (await missing.request("/health")).json();assert.equal(bad.checkoutEnabled,false);assert.equal(bad.checks.clientSecretPresent,false);});
+
+test("same-origin navigation with suppressed Origin is accepted; cross-site and missing metadata rejected",async()=>{for(const originValue of ["null",null]){const s=setup();const r=await s.request("/start",{method:"POST",form:{sku:"letterlocked"},requestOrigin:originValue,fetchSite:"same-origin",fetchMode:"navigate"});assert.equal(r.status,303);}for(const headers of [{requestOrigin:"null",fetchSite:"cross-site",fetchMode:"navigate"},{requestOrigin:"null"},{requestOrigin:"https://evil.example",fetchSite:"same-origin",fetchMode:"navigate"}]){const s=setup();assert.equal((await s.request("/start",{method:"POST",form:{sku:"letterlocked"},...headers})).status,403);assert.equal(s.counts().createCount,0);}});
