@@ -1,0 +1,37 @@
+name = "wolfpack-studios-store-sandbox"
+main = "worker.mjs"
+compatibility_date = "2026-12-05"
+workers_dev = true
+
+[vars]
+PAYPAL_MODE = "sandbox"
+CHECKOUT_ENABLED = "false"
+LIVE_SALES_APPROVED = "false"
+STORE_ORIGIN = "https://REPLACE-WITH-SANDBOX-WORKER-URL"
+PAYPAL_MERCHANT_ID = "REPLACE-WITH-SANDBOX-MERCHANT-ID"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "wolfpack-store-sandbox"
+database_id = "REPLACE-WITH-SANDBOX-D1-ID"
+
+[[r2_buckets]]
+binding = "FILES"
+bucket_name = "wolfpack-store-sandbox"
+
+[env.production]
+name = "wolfpack-studios-store"
+workers_dev = true
+[env.production.vars]
+PAYPAL_MODE = "live"
+CHECKOUT_ENABLED = "false"
+LIVE_SALES_APPROVED = "false"
+STORE_ORIGIN = "https://REPLACE-WITH-PRODUCTION-WORKER-URL"
+PAYPAL_MERCHANT_ID = "REPLACE-WITH-LIVE-MERCHANT-ID"
+[[env.production.d1_databases]]
+binding = "DB"
+database_name = "wolfpack-store-production"
+database_id = "REPLACE-WITH-PRODUCTION-D1-ID"
+[[env.production.r2_buckets]]
+binding = "FILES"
+bucket_name = "wolfpack-store-production"
