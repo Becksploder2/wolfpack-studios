@@ -89,7 +89,7 @@ async function owned(req,env,id){
 }
 function validEmail(value){return typeof value==="string"&&value.length<=254&&/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(value);}
 function receiptConfigured(env,cfg){
-  return env.EMAIL_RECEIPTS==="true"&&env.EMAIL_PROVIDER==="resend"&&!!env.RESEND_API_KEY&&validEmail(env.EMAIL_FROM)&&typeof env.EMAIL_LINK_SECRET==="string"&&env.EMAIL_LINK_SECRET.length>=32&&(cfg.mode!=="sandbox"||validEmail(env.EMAIL_SANDBOX_TO));
+  return env.EMAIL_RECEIPTS==="true"&&((env.EMAIL_PROVIDER==="resend"&&!!env.RESEND_API_KEY)||(env.EMAIL_PROVIDER==="brevo"&&!!env.BREVO_API_KEY))&&validEmail(env.EMAIL_FROM)&&typeof env.EMAIL_LINK_SECRET==="string"&&env.EMAIL_LINK_SECRET.length>=32&&(cfg.mode!=="sandbox"||validEmail(env.EMAIL_SANDBOX_TO));
 }
 async function receiptKey(env){return crypto.subtle.importKey("raw",new TextEncoder().encode(env.EMAIL_LINK_SECRET),{name:"HMAC",hash:"SHA-256"},false,["sign","verify"]);}
 function receiptInput(row){return new TextEncoder().encode("wolfpack-recovery-v1:"+row.order_id+":"+row.capture_id+":"+row.paid_at);}
@@ -104,11 +104,22 @@ async function sendReceipt(env,cfg,fetcher,row,p,order){
     const now=Date.now();if(row.paid_at+RECEIPT_TTL<=now)return "This purchase is older than the email recovery window; use your existing download access or contact support.";
     const current=await env.DB.prepare("SELECT * FROM receipt_delivery WHERE order_id=?").bind(row.order_id).first();
     if(current?.sent_at)return "Your download email has been submitted for delivery.";
-    // Resend keys are retained for 24 hours. Don't automatically retry an ambiguous older send.
-    if(current&&now-current.attempted_at>=23*60*60*1000)return "Email delivery could not be confirmed. Download now or contact support with your order reference.";
+    // Provider retry window: conservative 10 min for Brevo, 23h for Resend.
+    const brevo=env.EMAIL_PROVIDER==="brevo", retryWindow=brevo?10*60*1000:23*60*60*1000;
+    if(current&&now-current.attempted_at>=retryWindow)return "Email delivery could not be confirmed. Download now or contact support with your order reference.";
     await env.DB.prepare("INSERT OR IGNORE INTO receipt_delivery(order_id,attempted_at) VALUES (?,?)").bind(row.order_id,now).run();
     const url=cfg.origin+"/recover#"+row.order_id+"."+await receiptCode(env,row);
-    const r=await fetcher("https://api.resend.com/emails",{method:"POST",headers:{Authorization:"Bearer "+env.RESEND_API_KEY,"Content-Type":"application/json","Idempotency-Key":"wolfpack-receipt-v1-"+cfg.mode+"-"+row.order_id},body:JSON.stringify({from:"Wolfpack Studios <"+env.EMAIL_FROM+">",to:[recipient],subject:(cfg.mode==="sandbox"?"[TEST] ":"")+p.name+" - your download",text:"Thank you for purchasing "+p.name+" from Wolfpack Studios.\nOrder: "+row.order_id+"\nPrice: USD $"+p.amount+"\nRetrieve your download within 30 days: "+url+"\nKeep this link private. The payment will be verified again before downloading.\nIf you need help, contact Wolfpack Studios with your order reference."}),redirect:"manual",signal:AbortSignal.timeout(8000)});
+    const subject=(cfg.mode==="sandbox"?"[TEST] ":"")+p.name+" - your download";
+    const text="Thank you for purchasing "+p.name+" from Wolfpack Studios.\nOrder: "+row.order_id+"\nPrice: USD $"+p.amount+"\nRetrieve your download within 30 days: "+url+"\nKeep this link private. The payment will be verified again before downloading.\nIf you need help, contact Wolfpack Studios with your order reference.";
+    let r;
+    if(brevo){
+      const hash=await digest("wolfpack-receipt-v1-"+cfg.mode+"-"+row.order_id);
+      const key=hash.slice(0,8)+"-"+hash.slice(8,12)+"-4"+hash.slice(13,16)+"-a"+hash.slice(17,20)+"-"+hash.slice(20,32);
+      r=await fetcher("https://api.brevo.com/v3/smtp/email",{method:"POST",headers:{"api-key":env.BREVO_API_KEY,"Content-Type":"application/json",Accept:"application/json"},body:JSON.stringify({sender:{name:"Wolfpack Studios",email:env.EMAIL_FROM},replyTo:{email:env.EMAIL_FROM},to:[{email:recipient}],subject,textContent:text,headers:{idempotencyKey:key}}),redirect:"manual",signal:AbortSignal.timeout(8000)});
+      // Do not treat a duplicate response as confirmed delivery; avoid duplicate requests outside the provider retry window.
+    }else{
+      r=await fetcher("https://api.resend.com/emails",{method:"POST",headers:{Authorization:"Bearer "+env.RESEND_API_KEY,"Content-Type":"application/json","Idempotency-Key":"wolfpack-receipt-v1-"+cfg.mode+"-"+row.order_id},body:JSON.stringify({from:"Wolfpack Studios <"+env.EMAIL_FROM+">",to:[recipient],subject,text}),redirect:"manual",signal:AbortSignal.timeout(8000)});
+    }
     if(!r.ok)return "Email delivery could not be confirmed. Your download is ready below.";
     await env.DB.prepare("UPDATE receipt_delivery SET sent_at=? WHERE order_id=?").bind(Date.now(),row.order_id).run();
     return "Your download email has been submitted for delivery.";
@@ -132,7 +143,7 @@ export function makeWorker(fetcher=(...args)=>fetch(...args)){
   let stage="request validation";
   try{
    if(url.pathname==="/health"&&req.method==="GET"){
-     const result={service:"wolfpack-storefront",mode:cfg.mode||"unconfigured",checkoutEnabled:cfg.enabled,build:"receipt-recovery-0.2.0",emailReceiptsConfigured:receiptConfigured(env,cfg)};
+     const result={service:"wolfpack-storefront",mode:cfg.mode||"unconfigured",checkoutEnabled:cfg.enabled,build:"receipt-recovery-0.2.1",emailReceiptsConfigured:receiptConfigured(env,cfg)};
      // Boolean-only diagnostics for sandbox deployment; never reveal credential values.
      if(cfg.mode==="sandbox"){
        let validOrigin=false;try{const u=new URL(cfg.origin);validOrigin=u.protocol==="https:"&&u.origin===cfg.origin;}catch{}
