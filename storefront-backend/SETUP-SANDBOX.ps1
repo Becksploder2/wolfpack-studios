@@ -21,8 +21,9 @@ Write-Host 'If not signed in, first run: npx wrangler login'
 $bootstrap = @{name=$workerName;main="worker.mjs";compatibility_date="2026-12-05"}
 [System.IO.File]::WriteAllText($config, ($bootstrap | ConvertTo-Json), [System.Text.UTF8Encoding]::new($false))
 Invoke-Wrangler whoami --config $config
-$merchant = (Read-Host 'PayPal SANDBOX business account Merchant ID').Trim()
-if ($merchant -notmatch '^[A-Za-z0-9]{8,32}$') { throw 'Merchant ID format was not recognized. Use the sandbox business merchant/account ID, not your Client ID or email.' }
+$merchant = (Read-Host 'PayPal SANDBOX business account email OR Merchant ID').Trim()
+$isEmail = $merchant -match '^[^\s@]+@[^\s@]+\.[^\s@]+$'
+if (-not $isEmail -and $merchant -notmatch '^[2-9A-HJ-NP-Z]{13}$') { throw 'Enter the sandbox business email or its 13-character Account ID, not the Client ID.' }
 # Existing resources may be reused; do not delete or recreate existing databases.
 $databaseList = Invoke-Wrangler d1 list --json --config $config | Out-String | ConvertFrom-Json
 $db = @($databaseList | Where-Object { $_.name -eq $dbName })
@@ -39,10 +40,11 @@ if ($bucketList -notmatch ('(?m)(?<![a-z0-9-])' + [regex]::Escape($bucketName) +
 }
 $cfg = [ordered]@{
     name=$workerName; main='worker.mjs'; compatibility_date='2026-12-05'; workers_dev=$true;
-    vars=[ordered]@{PAYPAL_MODE='sandbox'; CHECKOUT_ENABLED='false'; LIVE_SALES_APPROVED='false'; STORE_ORIGIN='https://not-configured.invalid'; PAYPAL_MERCHANT_ID=$merchant};
+    vars=[ordered]@{PAYPAL_MODE='sandbox'; CHECKOUT_ENABLED='false'; LIVE_SALES_APPROVED='false'; STORE_ORIGIN='https://not-configured.invalid'; PAYPAL_MERCHANT_ID=''; PAYPAL_SANDBOX_MERCHANT_EMAIL=''};
     d1_databases=@(@{binding='DB'; database_name=$dbName; database_id=$db[0].uuid});
     r2_buckets=@(@{binding='FILES'; bucket_name=$bucketName})
 }
+if ($isEmail) { $cfg.vars.PAYPAL_SANDBOX_MERCHANT_EMAIL = $merchant } else { $cfg.vars.PAYPAL_MERCHANT_ID = $merchant }
 function Save-Config {
     [System.IO.File]::WriteAllText($config, ($cfg | ConvertTo-Json -Depth 10), [System.Text.UTF8Encoding]::new($false))
 }
