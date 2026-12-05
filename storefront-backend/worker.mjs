@@ -6,7 +6,7 @@ const PRODUCTS = Object.freeze({
 const COOKIE = "__Host-wps_session";
 const orderPattern = /^[A-Z0-9]{8,32}$/;
 const tokenPattern = /^[0-9a-f]{64}$/;
-const security = {"Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer","X-Frame-Options":"DENY","Content-Security-Policy":"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"};
+const security = {"Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"same-origin","X-Frame-Options":"DENY","Content-Security-Policy":"default-src 'none'; style-src 'unsafe-inline'; form-action 'self' https://www.sandbox.paypal.com https://www.paypal.com; frame-ancestors 'none'; base-uri 'none'"};
 const escape = s => String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 function page(title, body, status=200, extra={}) {
   return new Response(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escape(title)} | Wolfpack Studios</title><style>body{background:#101116;color:#fff;font:18px system-ui;max-width:620px;margin:8vh auto;padding:24px}h1{color:#ff4652}button,a.button{display:inline-block;background:#cf1831;color:white;border:none;border-radius:7px;padding:14px 22px;font:inherit;font-weight:700;text-decoration:none;cursor:pointer}a{color:#ffa5ac}small{color:#aaa}</style><p><small>WOLFPACK STUDIOS · DIGITAL STORE</small></p><h1>${escape(title)}</h1>${body}<p><a href="https://becksploder2.github.io/wolfpack-studios/downloads/">Return to download center</a> · <a href="/orders">Your orders</a></p></html>`, {status,headers:{...security,"Content-Type":"text/html; charset=utf-8",...extra}});
@@ -88,7 +88,13 @@ export function makeWorker(fetcher=(...args)=>fetch(...args)){
      return Response.json(result,{headers:security});
    }
    if(!cfg.configured||url.origin!==cfg.origin)return fail(503,"Store configuration is not ready.");
-   if(req.method==="POST"&&req.headers.get("Origin")!==cfg.origin)return fail(403,"Invalid request origin.");
+   if(req.method==="POST"){
+     const origin=req.headers.get("Origin");
+     // Some browser navigation forms suppress Origin. Fetch Metadata is browser-controlled:
+     // only an explicitly same-origin request may use this fallback, never cross-site.
+     const sameOrigin=origin===cfg.origin||((origin===null||origin==="null")&&req.headers.get("Sec-Fetch-Site")==="same-origin"&&req.headers.get("Sec-Fetch-Mode")==="navigate");
+     if(!sameOrigin)return fail(403,"Invalid request origin.");
+   }
    if(url.pathname.startsWith("/buy/")&&req.method==="GET"){
      const sku=url.pathname.slice(5),p=product(sku);if(!p)return fail(404,"Unknown product.");
      if(!cfg.enabled||!(await env.FILES.head(fileKey(p,cfg))))return fail(503,"Purchases are not open yet.");
