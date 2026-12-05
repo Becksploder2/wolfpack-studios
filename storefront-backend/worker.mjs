@@ -77,7 +77,16 @@ export function makeWorker(fetcher=(...args)=>fetch(...args)){
  return {async fetch(req,env){
   const cfg=config(env),url=new URL(req.url);
   try{
-   if(url.pathname==="/health"&&req.method==="GET")return Response.json({service:"wolfpack-storefront",mode:cfg.mode||"unconfigured",checkoutEnabled:cfg.enabled},{headers:security});
+   if(url.pathname==="/health"&&req.method==="GET"){
+     const result={service:"wolfpack-storefront",mode:cfg.mode||"unconfigured",checkoutEnabled:cfg.enabled};
+     // Boolean-only diagnostics for sandbox deployment; never reveal credential values.
+     if(cfg.mode==="sandbox"){
+       let validOrigin=false;try{const u=new URL(cfg.origin);validOrigin=u.protocol==="https:"&&u.origin===cfg.origin;}catch{}
+       let sampleAvailable=false;try{sampleAvailable=!!(await env.FILES?.head("sandbox/sample.zip"));}catch{}
+       result.checks={checkoutFlag:env.CHECKOUT_ENABLED==="true",originConfigured:validOrigin,originMatchesRequest:cfg.origin===url.origin,clientIdPresent:!!env.PAYPAL_CLIENT_ID,clientSecretPresent:!!env.PAYPAL_CLIENT_SECRET,merchantConfigured:!!cfg.expectedPayee,databaseBound:!!env.DB,storageBound:!!env.FILES,sampleAvailable};
+     }
+     return Response.json(result,{headers:security});
+   }
    if(!cfg.configured||url.origin!==cfg.origin)return fail(503,"Store configuration is not ready.");
    if(req.method==="POST"&&req.headers.get("Origin")!==cfg.origin)return fail(403,"Invalid request origin.");
    if(url.pathname.startsWith("/buy/")&&req.method==="GET"){
