@@ -59,15 +59,24 @@ async function apiFailure(stage,r){
   throw new PaymentApiError(stage,r.status,[...new Set(codes)]);
 }
 async function paypal(env,cfg,fetcher){
-  const auth=await fetcher(cfg.api+"/v1/oauth2/token",{method:"POST",headers:{Authorization:"Basic "+btoa(env.PAYPAL_CLIENT_ID+":"+env.PAYPAL_CLIENT_SECRET),"Content-Type":"application/x-www-form-urlencoded"},body:"grant_type=client_credentials",redirect:"error"});
+  const id=String(env.PAYPAL_CLIENT_ID||"").trim(),secret=String(env.PAYPAL_CLIENT_SECRET||"").trim();
+  if(!/^[\x21-\x7e]+$/.test(id)||!/^[\x21-\x7e]+$/.test(secret)||id.includes(":"))throw new PaymentApiError("OAuth credential format",0,["INVALID_CREDENTIAL_FORMAT"]);
+  let auth;
+  try{auth=await fetcher(cfg.api+"/v1/oauth2/token",{method:"POST",headers:{Authorization:"Basic "+btoa(id+":"+secret),"Content-Type":"application/x-www-form-urlencoded",Accept:"application/json"},body:"grant_type=client_credentials",redirect:"manual"});}
+  catch(e){throw new PaymentApiError("OAuth network request",0,[e?.name==="TypeError"?"NETWORK_TYPE_ERROR":e?.name==="AbortError"?"REQUEST_ABORTED":"NETWORK_ERROR"]);}
+  
   if(!auth.ok)await apiFailure("OAuth authentication",auth);
-  const {access_token}=await auth.json();if(!access_token)throw new PaymentApiError("OAuth authentication",200,["NO_ACCESS_TOKEN"]);
+  let authData;try{authData=await auth.json();}catch{throw new PaymentApiError("OAuth response parsing",auth.status,["INVALID_JSON"]);}
+  const {access_token}=authData;if(!access_token)throw new PaymentApiError("OAuth authentication",200,["NO_ACCESS_TOKEN"]);
   return async(path,{method="GET",body,idempotency}={})=>{
     const headers={Authorization:"Bearer "+access_token,"Content-Type":"application/json",Prefer:"return=representation"};
     if(idempotency)headers["PayPal-Request-Id"]=idempotency;
-    const r=await fetcher(cfg.api+path,{method,headers,body:body===undefined?undefined:JSON.stringify(body),redirect:"error"});
-    if(!r.ok)await apiFailure(path.endsWith("/capture")?"Capture payment":path==="/v2/checkout/orders"?"Create order":path.startsWith("/v2/payments/captures/")?"Check capture":"Read order",r);
-    return r.json();
+    const stage=path.endsWith("/capture")?"Capture payment":path==="/v2/checkout/orders"?"Create order":path.startsWith("/v2/payments/captures/")?"Check capture":"Read order";
+    let r;
+    try{r=await fetcher(cfg.api+path,{method,headers,body:body===undefined?undefined:JSON.stringify(body),redirect:"manual"});}
+    catch(e){throw new PaymentApiError(stage+" network request",0,[e?.name==="TypeError"?"NETWORK_TYPE_ERROR":e?.name==="AbortError"?"REQUEST_ABORTED":"NETWORK_ERROR"]);}
+    if(!r.ok)await apiFailure(stage,r);
+    try{return await r.json();}catch{throw new PaymentApiError(stage+" response parsing",r.status,["INVALID_JSON"]);}
   };
 }
 async function owned(req,env,id){
@@ -88,7 +97,7 @@ export function makeWorker(fetcher=(...args)=>fetch(...args)){
   let stage="request validation";
   try{
    if(url.pathname==="/health"&&req.method==="GET"){
-     const result={service:"wolfpack-storefront",mode:cfg.mode||"unconfigured",checkoutEnabled:cfg.enabled};
+     const result={service:"wolfpack-storefront",mode:cfg.mode||"unconfigured",checkoutEnabled:cfg.enabled,build:"sandbox-diagnostics-0.1.4"};
      // Boolean-only diagnostics for sandbox deployment; never reveal credential values.
      if(cfg.mode==="sandbox"){
        let validOrigin=false;try{const u=new URL(cfg.origin);validOrigin=u.protocol==="https:"&&u.origin===cfg.origin;}catch{}
