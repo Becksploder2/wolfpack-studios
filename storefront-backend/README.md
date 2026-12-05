@@ -57,3 +57,34 @@ References:
 - https://developer.paypal.com/api/orders/v2
 - https://developer.paypal.com/api/rest/integration/orders-api
 - https://developers.cloudflare.com/r2/get-started/workers-api/
+
+## Transactional receipt email and device recovery (0.2.0)
+
+Optional Resend email integration, disabled by default. After payment verification, the
+payer email provided by PayPal is used for one purchase-related message only. Sandbox
+receipts always go to the explicitly configured test inbox instead, never to a fake PayPal account.
+The receipt includes the order reference, price, and a 30-day download recovery link.
+The link contains a keyed HMAC, and the server verifies the order and current capture
+again before adding an authorized browser session. No buyer address or plaintext
+recovery code is stored in D1. A refund prevents subsequent downloads; expired or forged
+links fail closed. The immediate download remains available if email fails, and a
+same-browser order recheck retries the receipt within the provider's idempotency window.
+The receipt is submitted to the email provider; inbox delivery is not guaranteed.
+No newsletter, unsolicited marketing, or attached executable is sent.
+
+Setup requires a Resend account, a verified sender domain, and a send-only API key.
+For sandbox-only testing Resend's onboarding address may send to the registered
+account address; arbitrary real recipients require a verified domain. Do not share
+the API key or recovery signing secret. Disable email link tracking for these sensitive links.
+1. Apply the current schema.sql to the existing D1 database (idempotent, does not delete orders).
+2. Add variables EMAIL_RECEIPTS="true", EMAIL_PROVIDER="resend",
+   EMAIL_FROM="<verified sender email>". In sandbox also set EMAIL_SANDBOX_TO to your
+   own verified email address. Never reuse that override as a live recipient.
+3. Add encrypted secrets RESEND_API_KEY and EMAIL_LINK_SECRET (random 32+ bytes,
+   distinct secrets per environment, keep signing secret stable while links are valid).
+4. Deploy the updated worker and confirm /health reports build receipt-recovery-0.2.0
+   and emailReceiptsConfigured true. Run a fresh sandbox purchase, confirm the test
+   inbox receives a link, open in a different browser and download the dummy ZIP.
+5. Only then repeat production configuration; keep public sales disabled until the
+   authorized live pilot verifies the actual payment and ZIP. This can share the
+   already prepared live resources but never overwrite the live config blindly.
