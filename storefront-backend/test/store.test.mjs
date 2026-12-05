@@ -14,6 +14,7 @@ function setup(overrides={}){
  const env={DB,FILES:{head:async()=>exists?{}:null,get:async()=>exists?{body:file,size:file.length}:null},PAYPAL_MODE:"sandbox",PAYPAL_CLIENT_ID:"sandbox-id",PAYPAL_CLIENT_SECRET:"secret",PAYPAL_MERCHANT_ID:merchant,STORE_ORIGIN:origin,CHECKOUT_ENABLED:"true",LIVE_SALES_APPROVED:"false",...overrides};
  const ok=x=>Response.json(x);
  const fetcher=async(url,opts)=>{
+   if(url==="https://api.brevo.com/v3/smtp/email"){const b=JSON.parse(opts.body);emails.push({body:b,key:b.headers.idempotencyKey});return emailFailure?new Response("",{status:503}):ok({messageId:"email-id"});}
    if(url==="https://api.resend.com/emails"){emails.push({body:JSON.parse(opts.body),key:opts.headers["Idempotency-Key"]});return emailFailure?new Response("",{status:503}):ok({id:"email-id"});}
    if(url.endsWith("/v1/oauth2/token")&&networkFailure)throw new TypeError("private network context");
    if(url.endsWith("/v1/oauth2/token"))return oauthFailure?Response.json({error:"invalid_client",error_description:"PRIVATE SECRET VALUE"},{status:401}):ok({access_token:"test"});
@@ -96,4 +97,18 @@ test("live uses only PayPal verified payer email, not sandbox inbox or request-c
  const r=await s.request("/verify",{method:"POST",form:{order_id:id,email:"attacker@example.test"}});
  assert.equal(r.status,200);assert.deepEqual(s.emails[0].body.to,["verified-buyer@example.test"]);
  assert.equal(s.emails[0].body.subject,"Letterlocked - your download");assert.equal(s.counts().captures,1);
+});
+
+test("Brevo option delivers only to verified sandbox inbox with stable UUID and reply address",async()=>{
+ const s=setup({...emailConfig,EMAIL_PROVIDER:"brevo",BREVO_API_KEY:"brevo-key"});await s.start();s.set({emailFailure:true});await s.verify();s.set({emailFailure:false});await s.verify();await s.verify();
+ assert.equal(s.emails.length,2);assert.deepEqual(s.emails[0],s.emails[1]);const e=s.emails[0];
+ assert.deepEqual(e.body.to,[{email:"owner@example.test"}]);assert.equal(e.body.replyTo.email,"orders@example.test");
+ assert.match(e.key,/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-a[a-f0-9]{3}-[a-f0-9]{12}$/);
+ const m=e.body.textContent.match(/\/recover#([A-Z0-9]+)\.([0-9a-f]{64})/);assert.ok(m);
+ assert.equal((await s.request("/recover",{method:"POST",form:{order_id:m[1],code:m[2]},own:false})).status,303);
+});
+test("Brevo ambiguous sends are not retried after conservative deduplication window",async()=>{
+ const s=setup({...emailConfig,EMAIL_PROVIDER:"brevo",BREVO_API_KEY:"brevo-key"});await s.start();s.set({emailFailure:true});await s.verify();
+ s.sql.prepare("UPDATE receipt_delivery SET attempted_at=?").run(Date.now()-11*60*1000);s.set({emailFailure:false});await s.verify();assert.equal(s.emails.length,1);
+ assert.equal((await s.request("/download/"+id)).status,200);
 });
