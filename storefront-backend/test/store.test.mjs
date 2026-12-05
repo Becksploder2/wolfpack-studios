@@ -9,13 +9,14 @@ function setup(overrides={}){
  const DB={prepare(q){return {bind(...args){const stmt=sql.prepare(q);return {first:async()=>stmt.get(...args),run:async()=>stmt.run(...args),all:async()=>({results:stmt.all(...args)})}}}}};
  const file=new Uint8Array([80,75,3,4,1]);
  let payeeEmail=overrides.PAYPAL_SANDBOX_MERCHANT_EMAIL;
+ let oauthFailure=false,orderFailure=false;
  let exists=true, status="APPROVED", capStatus="COMPLETED", capAmount="5.99", orderAmount="5.99", payee=merchant, invoice, sku, captures=0, loseCaptureResponse=false, createCount=0;
  const env={DB,FILES:{head:async()=>exists?{}:null,get:async()=>exists?{body:file,size:file.length}:null},PAYPAL_MODE:"sandbox",PAYPAL_CLIENT_ID:"sandbox-id",PAYPAL_CLIENT_SECRET:"secret",PAYPAL_MERCHANT_ID:merchant,STORE_ORIGIN:origin,CHECKOUT_ENABLED:"true",LIVE_SALES_APPROVED:"false",...overrides};
  const ok=x=>Response.json(x);
  const fetcher=async(url,opts)=>{
-   if(url.endsWith("/v1/oauth2/token"))return ok({access_token:"test"});
+   if(url.endsWith("/v1/oauth2/token"))return oauthFailure?Response.json({error:"invalid_client",error_description:"PRIVATE SECRET VALUE"},{status:401}):ok({access_token:"test"});
    if(url.endsWith("/v2/checkout/orders")){
-      createCount++;const b=JSON.parse(opts.body), u=b.purchase_units[0];invoice=u.invoice_id;sku=u.reference_id;
+      createCount++;if(orderFailure)return Response.json({name:"UNPROCESSABLE_ENTITY",details:[{issue:"PAYEE_ACCOUNT_RESTRICTED",description:"PRIVATE ACCOUNT DATA"}]},{status:422});const b=JSON.parse(opts.body), u=b.purchase_units[0];invoice=u.invoice_id;sku=u.reference_id;
       assert.equal(u.amount.value,"5.99");assert.equal(u.amount.currency_code,"USD");if(payeeEmail)assert.equal(u.payee.email_address,payeeEmail);else assert.equal(u.payee.merchant_id,merchant);assert.equal(b.payment_source.paypal.experience_context.shipping_preference,"NO_SHIPPING");
       return ok({id,links:[{rel:"payer-action",href:"https://www.sandbox.paypal.com/checkoutnow?token="+id}]});
    }
@@ -32,7 +33,7 @@ function setup(overrides={}){
  }
  async function start(){const r=await request("/start",{method:"POST",form:{sku:"letterlocked",amount:"0.01"}});assert.equal(r.status,303);assert.match(r.headers.get("Location"),/sandbox.paypal.com/);assert.match(r.headers.get("Set-Cookie"),/Secure; HttpOnly; SameSite=Lax/);cookie=r.headers.get("Set-Cookie").split(";")[0];return r;}
  const verify=(own=true)=>request("/verify",{method:"POST",form:{order_id:id},own});
- return {env,sql,request,start,verify,counts:()=>({captures,createCount}),set:opts=>{if("exists"in opts)exists=opts.exists;if("status"in opts)status=opts.status;if("capStatus"in opts)capStatus=opts.capStatus;if("capAmount"in opts)capAmount=opts.capAmount;if("orderAmount"in opts)orderAmount=opts.orderAmount;if("payee"in opts)payee=opts.payee;if("payeeEmail"in opts)payeeEmail=opts.payeeEmail;if("loseCaptureResponse"in opts)loseCaptureResponse=opts.loseCaptureResponse;}};
+ return {env,sql,request,start,verify,counts:()=>({captures,createCount}),set:opts=>{if("exists"in opts)exists=opts.exists;if("oauthFailure"in opts)oauthFailure=opts.oauthFailure;if("orderFailure"in opts)orderFailure=opts.orderFailure;if("status"in opts)status=opts.status;if("capStatus"in opts)capStatus=opts.capStatus;if("capAmount"in opts)capAmount=opts.capAmount;if("orderAmount"in opts)orderAmount=opts.orderAmount;if("payee"in opts)payee=opts.payee;if("payeeEmail"in opts)payeeEmail=opts.payeeEmail;if("loseCaptureResponse"in opts)loseCaptureResponse=opts.loseCaptureResponse;}};
 }
 test("sandbox success, amount server-owned, automatic return, secure download",async()=>{const s=setup();await s.start();assert.equal((await s.request("/download/"+id)).status,403);assert.match(await (await s.request("/return?token="+id)).text(),/requestSubmit/);assert.equal((await s.verify()).status,200);const r=await s.request("/download/"+id);assert.equal(r.status,200);assert.match(r.headers.get("Content-Disposition"),/Sandbox-Sample/);assert.equal((await r.arrayBuffer()).byteLength,5);assert.equal(s.counts().captures,1);});
 test("cannot capture or download with another browser",async()=>{const s=setup();await s.start();assert.equal((await s.verify(false)).status,403);await s.verify();assert.equal((await s.request("/download/"+id,{own:false})).status,403);});
@@ -51,3 +52,5 @@ test("sandbox merchant email is accepted and strictly matched; live requires mer
 test("sandbox health exposes only boolean readiness, not credentials",async()=>{const s=setup();const health=await (await s.request("/health")).json();assert.equal(health.checkoutEnabled,true);assert.equal(health.checks.sampleAvailable,true);assert.equal(Object.values(health.checks).every(x=>typeof x==="boolean"),true);assert.equal(JSON.stringify(health).includes('"secret"'),false);const missing=setup({PAYPAL_CLIENT_SECRET:""});const bad=await (await missing.request("/health")).json();assert.equal(bad.checkoutEnabled,false);assert.equal(bad.checks.clientSecretPresent,false);});
 
 test("same-origin navigation with suppressed Origin is accepted; cross-site and missing metadata rejected",async()=>{for(const originValue of ["null",null]){const s=setup();const r=await s.request("/start",{method:"POST",form:{sku:"letterlocked"},requestOrigin:originValue,fetchSite:"same-origin",fetchMode:"navigate"});assert.equal(r.status,303);}for(const headers of [{requestOrigin:"null",fetchSite:"cross-site",fetchMode:"navigate"},{requestOrigin:"null"},{requestOrigin:"https://evil.example",fetchSite:"same-origin",fetchMode:"navigate"}]){const s=setup();assert.equal((await s.request("/start",{method:"POST",form:{sku:"letterlocked"},...headers})).status,403);assert.equal(s.counts().createCount,0);}});
+
+test("safe sandbox diagnostics distinguish OAuth vs order failure and omit sensitive response details",async()=>{for(const [opts,expected] of [[{oauthFailure:true},/OAuth authentication: HTTP 401 — INVALID_CLIENT/],[{orderFailure:true},/Create order: HTTP 422 — UNPROCESSABLE_ENTITY, PAYEE_ACCOUNT_RESTRICTED/]]){const s=setup();s.set(opts);const r=await s.request("/start",{method:"POST",form:{sku:"letterlocked"}});assert.equal(r.status,503);const html=await r.text();assert.match(html,expected);assert.doesNotMatch(html,/PRIVATE SECRET VALUE|PRIVATE ACCOUNT DATA/);assert.equal(s.counts().captures,0);}});
