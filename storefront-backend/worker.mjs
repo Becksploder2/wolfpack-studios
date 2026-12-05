@@ -3,10 +3,11 @@ const PRODUCTS = Object.freeze({
   letterlocked: {name:"Letterlocked", amount:"5.99", currency:"USD",
     key:"letterlocked/0.5.38/Letterlocked-Windows-Alpha-0.5.38.zip", filename:"Letterlocked-0.5.38-Windows.zip"}
 });
+const RECEIPT_TTL = 30*24*60*60*1000;
 const COOKIE = "__Host-wps_session";
 const orderPattern = /^[A-Z0-9]{8,32}$/;
 const tokenPattern = /^[0-9a-f]{64}$/;
-const security = {"Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"same-origin","X-Frame-Options":"DENY","Content-Security-Policy":"default-src 'none'; style-src 'unsafe-inline'; form-action 'self' https://www.sandbox.paypal.com https://www.paypal.com; frame-ancestors 'none'; base-uri 'none'"};
+const security = {"Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer","X-Frame-Options":"DENY","Content-Security-Policy":"default-src 'none'; style-src 'unsafe-inline'; form-action 'self' https://www.sandbox.paypal.com https://www.paypal.com; frame-ancestors 'none'; base-uri 'none'"};
 const escape = s => String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 function page(title, body, status=200, extra={}) {
   return new Response(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escape(title)} | Wolfpack Studios</title><style>body{background:#101116;color:#fff;font:18px system-ui;max-width:620px;margin:8vh auto;padding:24px}h1{color:#ff4652}button,a.button{display:inline-block;background:#cf1831;color:white;border:none;border-radius:7px;padding:14px 22px;font:inherit;font-weight:700;text-decoration:none;cursor:pointer}a{color:#ffa5ac}small{color:#aaa}</style><p><small>WOLFPACK STUDIOS · DIGITAL STORE</small></p><h1>${escape(title)}</h1>${body}<p><a href="https://becksploder2.github.io/wolfpack-studios/downloads/">Return to download center</a> · <a href="/orders">Your orders</a></p></html>`, {status,headers:{...security,"Content-Type":"text/html; charset=utf-8",...extra}});
@@ -81,11 +82,45 @@ async function paypal(env,cfg,fetcher){
 }
 async function owned(req,env,id){
   const token=session(req);if(!orderPattern.test(id)||!tokenPattern.test(token))return null;
-  return env.DB.prepare("SELECT * FROM orders WHERE order_id = ? AND session_hash = ?").bind(id,await digest(token)).first();
+  const hash=await digest(token);
+  const row=await env.DB.prepare("SELECT * FROM orders WHERE order_id = ? AND session_hash = ?").bind(id,hash).first();
+  if(row)return row;
+  return env.DB.prepare("SELECT o.* FROM orders o JOIN recovery_sessions r ON o.order_id=r.order_id WHERE o.order_id=? AND r.session_hash=? AND r.expires_at>?").bind(id,hash,Date.now()).first();
+}
+function validEmail(value){return typeof value==="string"&&value.length<=254&&/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(value);}
+function receiptConfigured(env,cfg){
+  return env.EMAIL_RECEIPTS==="true"&&env.EMAIL_PROVIDER==="resend"&&!!env.RESEND_API_KEY&&validEmail(env.EMAIL_FROM)&&typeof env.EMAIL_LINK_SECRET==="string"&&env.EMAIL_LINK_SECRET.length>=32&&(cfg.mode!=="sandbox"||validEmail(env.EMAIL_SANDBOX_TO));
+}
+async function receiptKey(env){return crypto.subtle.importKey("raw",new TextEncoder().encode(env.EMAIL_LINK_SECRET),{name:"HMAC",hash:"SHA-256"},false,["sign","verify"]);}
+function receiptInput(row){return new TextEncoder().encode("wolfpack-recovery-v1:"+row.order_id+":"+row.capture_id+":"+row.paid_at);}
+async function receiptCode(env,row){return Array.from(new Uint8Array(await crypto.subtle.sign("HMAC",await receiptKey(env),receiptInput(row))),x=>x.toString(16).padStart(2,"0")).join("");}
+async function receiptValid(env,row,code){return tokenPattern.test(code)&&row?.state==="paid"&&row.paid_at+RECEIPT_TTL>Date.now()&&await crypto.subtle.verify("HMAC",await receiptKey(env),Uint8Array.from(code.match(/../g),x=>parseInt(x,16)),receiptInput(row));}
+async function sendReceipt(env,cfg,fetcher,row,p,order){
+  if(!receiptConfigured(env,cfg))return "";
+  try{
+    // Only PayPal's verified order supplies the live recipient; a sandbox uses an explicit test inbox.
+    const recipient=cfg.mode==="sandbox"?env.EMAIL_SANDBOX_TO:(order?.payment_source?.paypal?.email_address||order?.payer?.email_address);
+    if(!validEmail(recipient))return "Email unavailable; save the order reference and download now.";
+    const now=Date.now();if(row.paid_at+RECEIPT_TTL<=now)return "This purchase is older than the email recovery window; use your existing download access or contact support.";
+    const current=await env.DB.prepare("SELECT * FROM receipt_delivery WHERE order_id=?").bind(row.order_id).first();
+    if(current?.sent_at)return "Your download email has been submitted for delivery.";
+    // Resend keys are retained for 24 hours. Don't automatically retry an ambiguous older send.
+    if(current&&now-current.attempted_at>=23*60*60*1000)return "Email delivery could not be confirmed. Download now or contact support with your order reference.";
+    await env.DB.prepare("INSERT OR IGNORE INTO receipt_delivery(order_id,attempted_at) VALUES (?,?)").bind(row.order_id,now).run();
+    const url=cfg.origin+"/recover#"+row.order_id+"."+await receiptCode(env,row);
+    const r=await fetcher("https://api.resend.com/emails",{method:"POST",headers:{Authorization:"Bearer "+env.RESEND_API_KEY,"Content-Type":"application/json","Idempotency-Key":"wolfpack-receipt-v1-"+cfg.mode+"-"+row.order_id},body:JSON.stringify({from:"Wolfpack Studios <"+env.EMAIL_FROM+">",to:[recipient],subject:(cfg.mode==="sandbox"?"[TEST] ":"")+p.name+" - your download",text:"Thank you for purchasing "+p.name+" from Wolfpack Studios.\nOrder: "+row.order_id+"\nPrice: USD $"+p.amount+"\nRetrieve your download within 30 days: "+url+"\nKeep this link private. The payment will be verified again before downloading.\nIf you need help, contact Wolfpack Studios with your order reference."}),redirect:"manual",signal:AbortSignal.timeout(8000)});
+    if(!r.ok)return "Email delivery could not be confirmed. Your download is ready below.";
+    await env.DB.prepare("UPDATE receipt_delivery SET sent_at=? WHERE order_id=?").bind(Date.now(),row.order_id).run();
+    return "Your download email has been submitted for delivery.";
+  }catch{return "Email delivery could not be confirmed. Your download is ready below.";}
+}
+function recoveryPage(){
+  const nonce=opaque();
+  return page("Retrieve your download",`<p>Use the private link from your Wolfpack Studios receipt. We'll confirm payment before unlocking the download on this device.</p><form method="post" action="/recover"><input type="hidden" name="order_id"><input type="hidden" name="code"><button disabled>Retrieve download</button></form><p id="hint">Open the full link from your receipt.</p><script nonce="${nonce}">const m=location.hash.slice(1).match(/^([A-Z0-9]{8,32})\.([0-9a-f]{64})$/);if(m){const f=document.querySelector('form');f.elements.order_id.value=m[1];f.elements.code.value=m[2];f.querySelector('button').disabled=false;document.querySelector('#hint').textContent='Ready to verify your order.';history.replaceState(null,'',location.pathname);}</script>`,200,{"Content-Security-Policy":security["Content-Security-Policy"]+"; script-src 'nonce-"+nonce+"'"});
 }
 function form(action,id,label){return `<form method="post" action="${action}"><input type="hidden" name="order_id" value="${escape(id)}"><button>${escape(label)}</button></form>`;}
-function paidPage(row,p,cfg){
-  return page("Payment confirmed",`<p>${escape(p.name)} · ${cfg.mode==="sandbox"?"Sandbox test only — no real charge":"Your purchase is ready."}</p><p>Order reference: <code>${escape(row.order_id)}</code></p><a class="button" href="/download/${escape(row.order_id)}">Download ${escape(cfg.mode==="sandbox"?"test file":p.name)}</a><p><small>This browser session can re-verify the purchase and renew download access. The current download window lasts 15 minutes. Contact Wolfpack Studios with your order reference if you lose access.</small></p>`);
+function paidPage(row,p,cfg,emailStatus=""){
+  return page("Payment confirmed",`<p>${escape(p.name)} · ${cfg.mode==="sandbox"?"Sandbox test only — no real charge":"Your purchase is ready."}</p><p>Order reference: <code>${escape(row.order_id)}</code></p>${emailStatus?`<p>${escape(emailStatus)}</p>`:""}<a class="button" href="/download/${escape(row.order_id)}">Download ${escape(cfg.mode==="sandbox"?"test file":p.name)}</a><p><small>This browser session can re-verify the purchase and renew download access. The current download window lasts 15 minutes. Contact Wolfpack Studios with your order reference if you lose access.</small></p>`);
 }
 function review(row,auto=false){
   const nonce=opaque();
@@ -97,7 +132,7 @@ export function makeWorker(fetcher=(...args)=>fetch(...args)){
   let stage="request validation";
   try{
    if(url.pathname==="/health"&&req.method==="GET"){
-     const result={service:"wolfpack-storefront",mode:cfg.mode||"unconfigured",checkoutEnabled:cfg.enabled,build:"sandbox-diagnostics-0.1.4"};
+     const result={service:"wolfpack-storefront",mode:cfg.mode||"unconfigured",checkoutEnabled:cfg.enabled,build:"receipt-recovery-0.2.0",emailReceiptsConfigured:receiptConfigured(env,cfg)};
      // Boolean-only diagnostics for sandbox deployment; never reveal credential values.
      if(cfg.mode==="sandbox"){
        let validOrigin=false;try{const u=new URL(cfg.origin);validOrigin=u.protocol==="https:"&&u.origin===cfg.origin;}catch{}
@@ -117,7 +152,7 @@ export function makeWorker(fetcher=(...args)=>fetch(...args)){
    if(url.pathname.startsWith("/buy/")&&req.method==="GET"){
      const sku=url.pathname.slice(5),p=product(sku);if(!p)return fail(404,"Unknown product.");
      if(!cfg.enabled||!(await env.FILES.head(fileKey(p,cfg))))return fail(503,"Purchases are not open yet.");
-     return page(p.name,`<p>USD $${p.amount} · Digital download for Windows x64</p><p>${cfg.mode==="sandbox"?"TEST MODE: no real money is charged.":"One-time purchase. Download after payment is verified."}</p><form method="post" action="/start"><input type="hidden" name="sku" value="${sku}"><button>Continue to PayPal</button></form>`);
+     return page(p.name,`<p>USD $${p.amount} · Digital download for Windows x64</p><p>${cfg.mode==="sandbox"?"TEST MODE: no real money is charged.":"One-time purchase. Download after payment is verified."}</p>${receiptConfigured(env,cfg)?"<p><small>We use the payer email supplied by PayPal to deliver your purchase receipt and private recovery link.</small></p>":""}<form method="post" action="/start"><input type="hidden" name="sku" value="${sku}"><button>Continue to PayPal</button></form>`);
    }
    if(url.pathname==="/start"&&req.method==="POST"){
      if(!cfg.enabled)return fail(503,"Purchases are not open yet.");
@@ -140,7 +175,7 @@ export function makeWorker(fetcher=(...args)=>fetch(...args)){
    }
    if(url.pathname==="/orders"&&req.method==="GET"){
      const token=session(req);if(!tokenPattern.test(token))return fail(403,"No purchase session found.");
-     const {results}=await env.DB.prepare("SELECT order_id, sku, state FROM orders WHERE session_hash=? ORDER BY created_at DESC LIMIT 20").bind(await digest(token)).all();
+     const {results}=await env.DB.prepare("SELECT order_id, sku, state FROM orders WHERE session_hash=? OR order_id IN (SELECT order_id FROM recovery_sessions WHERE session_hash=? AND expires_at>?) ORDER BY created_at DESC LIMIT 20").bind(await digest(token),await digest(token),Date.now()).all();
      return page("Your orders",results.length?results.map(r=>`<p>${escape(product(r.sku)?.name||r.sku)} · ${escape(r.order_id)} · ${escape(r.state)}</p>${form("/verify",r.order_id,"Check order and renew download")}`).join(""):"<p>No orders found in this browser session.</p>");
    }
    if(url.pathname==="/cancel"&&req.method==="GET")return page("Checkout cancelled","<p>No download has been unlocked. You may return to the store.</p>");
@@ -166,7 +201,26 @@ export function makeWorker(fetcher=(...args)=>fetch(...args)){
      if(!capture)return page("Payment not confirmed",`<p>Payment is not completed. No download was authorized. If PayPal is still processing, check again.</p>${form("/verify",id,"Check payment status")}`,202);
      if(row.capture_id&&row.capture_id!==capture.id)return fail(409,"Capture ID mismatch.");
      await env.DB.prepare("UPDATE orders SET state='paid', capture_id=?, paid_at=COALESCE(paid_at,?), download_until=? WHERE order_id=? AND (capture_id IS NULL OR capture_id=?)").bind(capture.id,Date.now(),Date.now()+15*60*1000,id,capture.id).run();
-     return paidPage(row,p,cfg);
+     const paid=await env.DB.prepare("SELECT * FROM orders WHERE order_id=?").bind(id).first();
+     return paidPage(paid,p,cfg,await sendReceipt(env,cfg,fetcher,paid,p,order));
+   }
+   if(url.pathname==="/recover"&&req.method==="GET")return recoveryPage();
+   if(url.pathname==="/recover"&&req.method==="POST"){
+     if(!receiptConfigured(env,cfg))return fail(503,"Receipt recovery is not configured.");
+     const fields=await req.formData(),id=String(fields.get("order_id")||""),code=String(fields.get("code")||"");
+     if(!orderPattern.test(id)||!tokenPattern.test(code))return fail(403,"Invalid or expired receipt link.");
+     const row=await env.DB.prepare("SELECT * FROM orders WHERE order_id=?").bind(id).first();
+     if(!row||!await receiptValid(env,row,code))return fail(403,"Invalid or expired receipt link.");
+     const p=product(row.sku);if(!p)return fail(404,"Product unavailable.");
+     const api=await paypal(env,cfg,fetcher),order=await api("/v2/checkout/orders/"+id);
+     const capture=validateOrder(order,row,p,cfg.expectedPayee)?completedCapture(order,p):null;
+     if(!capture||capture.id!==row.capture_id)return fail(403,"Payment is no longer eligible for download.");
+     const actual=await api("/v2/payments/captures/"+capture.id);
+     if(actual.id!==capture.id||actual.status!=="COMPLETED"||!priceMatches(actual.amount,p))return fail(403,"Payment is no longer eligible for download.");
+     const token=tokenPattern.test(session(req))?session(req):opaque();
+     await env.DB.prepare("INSERT OR IGNORE INTO recovery_sessions(order_id,session_hash,expires_at) VALUES (?,?,?)").bind(id,await digest(token),row.paid_at+RECEIPT_TTL).run();
+     await env.DB.prepare("UPDATE orders SET download_until=? WHERE order_id=?").bind(Date.now()+15*60*1000,id).run();
+     return new Response(null,{status:303,headers:{...security,Location:"/download/"+id,"Set-Cookie":cookie(token)}});
    }
    if(url.pathname.startsWith("/download/")&&req.method==="GET"){
      const row=await owned(req,env,url.pathname.slice(10));
