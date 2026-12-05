@@ -1,0 +1,47 @@
+import assert from "node:assert/strict";
+import {test} from "node:test";
+import {DatabaseSync} from "node:sqlite";
+import {readFileSync} from "node:fs";
+import {makeWorker} from "../worker.mjs";
+const origin="https://store.example.test", id="ORDER12345", capt="CAPTURE123456", merchant="MERCHANT123";
+function setup(overrides={}){
+ const sql=new DatabaseSync(":memory:");sql.exec(readFileSync(new URL("../schema.sql",import.meta.url),"utf8"));
+ const DB={prepare(q){return {bind(...args){const stmt=sql.prepare(q);return {first:async()=>stmt.get(...args),run:async()=>stmt.run(...args),all:async()=>({results:stmt.all(...args)})}}}}};
+ const file=new Uint8Array([80,75,3,4,1]);
+ let exists=true, status="APPROVED", capStatus="COMPLETED", capAmount="5.99", orderAmount="5.99", payee=merchant, invoice, sku, captures=0, loseCaptureResponse=false, createCount=0;
+ const env={DB,FILES:{head:async()=>exists?{}:null,get:async()=>exists?{body:file,size:file.length}:null},PAYPAL_MODE:"sandbox",PAYPAL_CLIENT_ID:"sandbox-id",PAYPAL_CLIENT_SECRET:"secret",PAYPAL_MERCHANT_ID:merchant,STORE_ORIGIN:origin,CHECKOUT_ENABLED:"true",LIVE_SALES_APPROVED:"false",...overrides};
+ const ok=x=>Response.json(x);
+ const fetcher=async(url,opts)=>{
+   if(url.endsWith("/v1/oauth2/token"))return ok({access_token:"test"});
+   if(url.endsWith("/v2/checkout/orders")){
+      createCount++;const b=JSON.parse(opts.body), u=b.purchase_units[0];invoice=u.invoice_id;sku=u.reference_id;
+      assert.equal(u.amount.value,"5.99");assert.equal(u.amount.currency_code,"USD");assert.equal(u.payee.merchant_id,merchant);assert.equal(b.payment_source.paypal.experience_context.shipping_preference,"NO_SHIPPING");
+      return ok({id,links:[{rel:"payer-action",href:"https://www.sandbox.paypal.com/checkoutnow?token="+id}]});
+   }
+   if(url.endsWith("/capture")){assert.equal(opts.headers["PayPal-Request-Id"],"capture-"+id);captures++;status="COMPLETED";if(loseCaptureResponse)return new Response("",{status:502});return ok({id,status});}
+   if(url.endsWith("/v2/checkout/orders/"+id))return ok({id,intent:"CAPTURE",status,purchase_units:[{reference_id:sku,invoice_id:invoice,payee:{merchant_id:payee},amount:{currency_code:"USD",value:orderAmount},payments:{captures:status==="COMPLETED"?[{id:capt,status:capStatus,final_capture:true,amount:{currency_code:"USD",value:capAmount}}]:[]}}]});
+   if(url.endsWith("/v2/payments/captures/"+capt))return ok({id:capt,status:capStatus,amount:{currency_code:"USD",value:capAmount}});
+   throw Error("Unexpected URL");
+ };
+ const worker=makeWorker(fetcher);
+ let cookie="";
+ async function request(path,{method="GET",form,own=true,requestOrigin=origin}={}){
+    const headers={};if(own&&cookie)headers.Cookie=cookie;if(method==="POST"){headers.Origin=requestOrigin;headers["Content-Type"]="application/x-www-form-urlencoded";}
+    return worker.fetch(new Request(origin+path,{method,headers,body:form?new URLSearchParams(form):undefined}),env);
+ }
+ async function start(){const r=await request("/start",{method:"POST",form:{sku:"letterlocked",amount:"0.01"}});assert.equal(r.status,303);assert.match(r.headers.get("Location"),/sandbox.paypal.com/);assert.match(r.headers.get("Set-Cookie"),/Secure; HttpOnly; SameSite=Lax/);cookie=r.headers.get("Set-Cookie").split(";")[0];return r;}
+ const verify=(own=true)=>request("/verify",{method:"POST",form:{order_id:id},own});
+ return {env,sql,request,start,verify,counts:()=>({captures,createCount}),set:opts=>{if("exists"in opts)exists=opts.exists;if("status"in opts)status=opts.status;if("capStatus"in opts)capStatus=opts.capStatus;if("capAmount"in opts)capAmount=opts.capAmount;if("orderAmount"in opts)orderAmount=opts.orderAmount;if("payee"in opts)payee=opts.payee;if("loseCaptureResponse"in opts)loseCaptureResponse=opts.loseCaptureResponse;}};
+}
+test("sandbox success, amount server-owned, automatic return, secure download",async()=>{const s=setup();await s.start();assert.equal((await s.request("/download/"+id)).status,403);assert.match(await (await s.request("/return?token="+id)).text(),/requestSubmit/);assert.equal((await s.verify()).status,200);const r=await s.request("/download/"+id);assert.equal(r.status,200);assert.match(r.headers.get("Content-Disposition"),/Sandbox-Sample/);assert.equal((await r.arrayBuffer()).byteLength,5);assert.equal(s.counts().captures,1);});
+test("cannot capture or download with another browser",async()=>{const s=setup();await s.start();assert.equal((await s.verify(false)).status,403);await s.verify();assert.equal((await s.request("/download/"+id,{own:false})).status,403);});
+test("duplicate verification is idempotent",async()=>{const s=setup();await s.start();await s.verify();await s.verify();assert.equal(s.counts().captures,1);assert.equal(s.sql.prepare("SELECT COUNT(*) AS n FROM orders WHERE state='paid'").get().n,1);});
+test("mismatched merchant or order amount prevents capture",async()=>{for(const opts of [{payee:"OTHER"},{orderAmount:"0.01"}]){const s=setup();await s.start();s.set(opts);assert.equal((await s.verify()).status,409);assert.equal(s.counts().captures,0);}});
+test("pending and underpaid captures never authorize delivery",async()=>{for(const opts of [{capStatus:"PENDING"},{capAmount:"0.01"}]){const s=setup();await s.start();s.set(opts);assert.equal((await s.verify()).status,202);assert.equal((await s.request("/download/"+id)).status,403);}});
+test("capture response lost: reconcile without charging twice",async()=>{const s=setup();await s.start();s.set({loseCaptureResponse:true});assert.equal((await s.verify()).status,200);await s.verify();assert.equal(s.counts().captures,1);});
+test("refunded payment loses download access",async()=>{const s=setup();await s.start();await s.verify();s.set({capStatus:"REFUNDED"});assert.equal((await s.request("/download/"+id)).status,403);});
+test("expired download window can be renewed",async()=>{const s=setup();await s.start();await s.verify();s.sql.exec("UPDATE orders SET download_until=0");assert.match(await (await s.request("/download/"+id)).text(),/Verify payment/);await s.verify();assert.equal((await s.request("/download/"+id)).headers.get("Content-Type"),"application/zip");});
+test("missing file prevents new orders and captures",async()=>{const s=setup();s.set({exists:false});assert.equal((await s.request("/start",{method:"POST",form:{sku:"letterlocked"}})).status,503);assert.equal(s.counts().createCount,0);s.set({exists:true});await s.start();s.set({exists:false});assert.equal((await s.verify()).status,503);assert.equal(s.counts().captures,0);});
+test("disabled live sales, invalid SKU, cross-origin POST fail closed",async()=>{const s=setup({PAYPAL_MODE:"live"});assert.equal((await s.request("/start",{method:"POST",form:{sku:"letterlocked"}})).status,503);const t=setup();assert.equal((await t.request("/start",{method:"POST",form:{sku:"unknown"}})).status,404);assert.equal((await t.request("/start",{method:"POST",form:{sku:"letterlocked"},requestOrigin:"https://evil.example"})).status,403);});
+test("unknown captures cannot be reused",async()=>{const s=setup();await s.start();assert.equal((await s.request("/verify",{method:"POST",form:{order_id:"MISSING1234"}})).status,403);assert.equal(s.counts().captures,0);});
+test("logged browser can recover order list",async()=>{const s=setup();await s.start();assert.match(await (await s.request("/orders")).text(),/ORDER12345/);assert.equal((await s.request("/orders",{own:false})).status,403);});
