@@ -49,15 +49,24 @@ function approvalLink(order,cfg) {
   const href=order.links?.find(l=>l.rel==="approve"||l.rel==="payer-action")?.href;
   try{const u=new URL(href);return u.protocol==="https:"&&u.hostname===(cfg.mode==="sandbox"?"www.sandbox.paypal.com":"www.paypal.com")&&u.searchParams.get("token")===order.id?u.href:null;}catch{return null;}
 }
+class PaymentApiError extends Error {
+  constructor(stage,status,codes=[]){super("Payment API request failed");this.name="PaymentApiError";this.stage=stage;this.status=status;this.codes=codes;}
+}
+async function apiFailure(stage,r){
+  let data={};try{data=await r.json();}catch{}
+  // PayPal error identifiers only, never descriptions, credentials, or response bodies.
+  const codes=[data?.error,data?.name,...(Array.isArray(data?.details)?data.details.slice(0,3).map(x=>x.issue):[])].filter(v=>typeof v==="string"&&/^[a-zA-Z][a-zA-Z0-9_]{0,60}$/.test(v)).map(v=>v.toUpperCase());
+  throw new PaymentApiError(stage,r.status,[...new Set(codes)]);
+}
 async function paypal(env,cfg,fetcher){
   const auth=await fetcher(cfg.api+"/v1/oauth2/token",{method:"POST",headers:{Authorization:"Basic "+btoa(env.PAYPAL_CLIENT_ID+":"+env.PAYPAL_CLIENT_SECRET),"Content-Type":"application/x-www-form-urlencoded"},body:"grant_type=client_credentials",redirect:"error"});
-  if(!auth.ok)throw new Error("PayPal authorization failed");
-  const {access_token}=await auth.json();if(!access_token)throw new Error("No access token");
+  if(!auth.ok)await apiFailure("OAuth authentication",auth);
+  const {access_token}=await auth.json();if(!access_token)throw new PaymentApiError("OAuth authentication",200,["NO_ACCESS_TOKEN"]);
   return async(path,{method="GET",body,idempotency}={})=>{
     const headers={Authorization:"Bearer "+access_token,"Content-Type":"application/json",Prefer:"return=representation"};
     if(idempotency)headers["PayPal-Request-Id"]=idempotency;
     const r=await fetcher(cfg.api+path,{method,headers,body:body===undefined?undefined:JSON.stringify(body),redirect:"error"});
-    if(!r.ok)throw new Error("PayPal request failed");
+    if(!r.ok)await apiFailure(path.endsWith("/capture")?"Capture payment":path==="/v2/checkout/orders"?"Create order":path.startsWith("/v2/payments/captures/")?"Check capture":"Read order",r);
     return r.json();
   };
 }
@@ -76,6 +85,7 @@ function review(row,auto=false){
 export function makeWorker(fetcher=(...args)=>fetch(...args)){
  return {async fetch(req,env){
   const cfg=config(env),url=new URL(req.url);
+  let stage="request validation";
   try{
    if(url.pathname==="/health"&&req.method==="GET"){
      const result={service:"wolfpack-storefront",mode:cfg.mode||"unconfigured",checkoutEnabled:cfg.enabled};
@@ -106,13 +116,16 @@ export function makeWorker(fetcher=(...args)=>fetch(...args)){
      if(!p)return fail(404,"Unknown product.");
      if(!(await env.FILES.head(fileKey(p,cfg))))return fail(503,"Download is not available; no payment was taken.");
      const token=tokenPattern.test(session(req))?session(req):opaque(),invoice="WPS-"+crypto.randomUUID();
+     stage="PayPal authentication and order creation";
      const api=await paypal(env,cfg,fetcher);
      const order=await api("/v2/checkout/orders",{method:"POST",idempotency:invoice,body:{
        intent:"CAPTURE",purchase_units:[{reference_id:sku,invoice_id:invoice,description:p.name,
          payee:cfg.expectedPayee,amount:{currency_code:p.currency,value:p.amount}}],
        payment_source:{paypal:{experience_context:{brand_name:"Wolfpack Studios",shipping_preference:"NO_SHIPPING",user_action:"PAY_NOW",return_url:cfg.origin+"/return",cancel_url:cfg.origin+"/cancel"}}}
      }});
+     stage="PayPal approval link validation";
      const link=approvalLink(order,cfg);if(!orderPattern.test(order.id)||!link)throw new Error("Invalid approval link");
+     stage="database order recording";
      await env.DB.prepare("INSERT INTO orders (order_id, session_hash, sku, invoice_id, state, created_at) VALUES (?, ?, ?, ?, 'created', ?)").bind(order.id,await digest(token),sku,invoice,Date.now()).run();
      return new Response(null,{status:303,headers:{...security,Location:link,"Set-Cookie":cookie(token)}});
    }
@@ -158,7 +171,15 @@ export function makeWorker(fetcher=(...args)=>fetch(...args)){
      return new Response(file.body,{headers:{...security,"Content-Type":"application/zip","Content-Disposition":`attachment; filename="${filename(p,cfg)}"`,"Content-Length":String(file.size)}});
    }
    return fail(404,"Page not found.");
-  }catch(e){console.error("Store request failed",e?.name||"Error");return fail(503,"Checkout could not be verified. If payment was made, keep your PayPal receipt and try again from the same browser. No duplicate payment is required.");}
+  }catch(e){
+   console.error("Store request failed",e?.name||"Error",e instanceof PaymentApiError?e.stage:stage,e instanceof PaymentApiError?e.status:"",e instanceof PaymentApiError?e.codes.join(","):"");
+   const message="Checkout could not be verified. If payment was made, keep your PayPal receipt and try again from the same browser. No duplicate payment is required.";
+   if(cfg.mode==="sandbox"){
+      const diagnostic=e instanceof PaymentApiError?`${e.stage}: HTTP ${e.status}${e.codes.length?" — "+e.codes.join(", "):""}`:stage;
+      return fail(503,message+" Sandbox diagnostic: "+diagnostic+".");
+   }
+   return fail(503,message);
+  }
  }};
 }
 export default makeWorker();
