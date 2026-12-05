@@ -5,7 +5,35 @@
 <main class="page"><div class="eyebrow">Official project information</div><h1 style="font-size:clamp(32px,6vw,64px);margin:15px 0">DOWNLOAD CENTER</h1><p class="section-sub">Browse project status and get WolfpackTV onto your television. Installer links will appear here only after a build has been verified.</p>
 <div class="tiles"><article class="tile"><div class="tile-art">WOLFPACK<span style="color:#ff4652">TV</span></div><div class="tile-body"><div class="tag">Web player available</div><h3>WolfpackTV</h3><p>Watch live from a compatible browser. APK release verification is pending.</p><a class="btn" href="../watch/">Open web player</a><p class="help">Android / Fire TV APK: not published yet. The tested public APK will be linked here when ready.</p></div></article>
 <article class="tile"><div class="tile-art blue">ARCADIA</div><div class="tile-body"><div class="tag">Information</div><h3>Arcadia</h3><p>Retro-game frontend. No verified public installer is linked on this page yet.</p><button class="btn alt" disabled>Download pending</button></div></article>
-<article class="tile" id="letterlocked"><div class="tile-art blue">LETTER<span style="color:#ff4652">LOCKED</span></div><div class="tile-body"><div class="tag">Windows PC · Release candidate 0.5.38</div><h3>Letterlocked</h3><p>Three original word-game formats: Classic, Modern and Wolfpack. Play with friends or computer-controlled teammates and opponents.</p><p><strong>US $5.99</strong> · One-time purchase</p><button class="btn alt" disabled>PayPal checkout coming soon</button><p class="help">Windows x64. Checkout and download delivery are being prepared; purchases are not yet open.</p></div></article>
+<article class="tile" id="letterlocked"><div class="tile-art blue">LETTER<span style="color:#ff4652">LOCKED</span></div><div class="tile-body"><div class="tag">Windows PC · Release candidate 0.5.38</div><h3>Letterlocked</h3><p>Three original word-game formats: Classic, Modern and Wolfpack. Play with friends or computer-controlled teammates and opponents.</p><p><strong>US $5.99</strong> · One-time purchase</p><div id="letterlocked-checkout" data-sales-open="false">
+  <button class="btn alt" disabled>PayPal checkout coming soon</button>
+  <div id="paypal-container-XNHMU9AB4DL9U" hidden></div>
+  <p class="help" id="letterlocked-checkout-status">Windows x64. PayPal checkout is configured; download delivery is being prepared. Purchases are not yet open.</p>
+</div>
+<script>
+  // Keep real-money checkout disabled until the release and paid fulfillment are ready.
+  (() => {
+    const checkout = document.getElementById("letterlocked-checkout");
+    if (checkout.dataset.salesOpen !== "true") return;
+    const container = document.getElementById("paypal-container-XNHMU9AB4DL9U");
+    const placeholder = checkout.querySelector("button");
+    const status = document.getElementById("letterlocked-checkout-status");
+    if (!window.paypal || !window.paypal.HostedButtons) {
+      status.textContent = "PayPal is temporarily unavailable. Please try again later.";
+      return;
+    }
+    container.hidden = false;
+    paypal.HostedButtons({
+      hostedButtonId: "XNHMU9AB4DL9U",
+    }).render("#paypal-container-XNHMU9AB4DL9U").then(() => {
+      placeholder.hidden = true;
+      status.textContent = "Windows x64. Secure checkout provided by PayPal.";
+    }).catch(() => {
+      container.hidden = true;
+      status.textContent = "PayPal is temporarily unavailable. Please try again later.";
+    });
+  })();
+</script></div></article>
 <article class="tile"><div class="tile-art">THE HUNT</div><div class="tile-body"><div class="tag">In development</div><h3>The Hunt</h3><p>Original trivia experience, including Beat the Hunters mode.</p><button class="btn alt" disabled>Coming soon</button></div></article>
 <article class="tile"><div class="tile-art orange">KNOCKOUT</div><div class="tile-body"><div class="tag">In development</div><h3>Knockout</h3><p>Separate original trivia title.</p><button class="btn alt" disabled>Coming soon</button></div></article></div>
 <section><h2 class="section-title">Installing WolfpackTV on a TV</h2><div class="info"><h3>Fire TV / Fire Stick, Android TV or Google TV</h3><ol><li>Once the final APK is published, open this page in a TV browser capable of downloading APKs.</li><li>Choose the verified WolfpackTV APK link. If the TV browser cannot download files, use the Downloader app or another supported file manager with the same link.</li><li>When prompted, allow installation from that browser or downloader under the device's security settings.</li><li>Open the APK, install WolfpackTV, and launch it.</li></ol><p>For now, you can try the <a style="color:#ff7d86;text-decoration:underline" href="../watch/">browser player</a>. Some video hosts restrict embedded playback on TV browsers.</p></div></section>
