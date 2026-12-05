@@ -88,3 +88,14 @@ the API key or recovery signing secret. Disable email link tracking for these se
 5. Only then repeat production configuration; keep public sales disabled until the
    authorized live pilot verifies the actual payment and ZIP. This can share the
    already prepared live resources but never overwrite the live config blindly.
+
+### No-domain alternative (0.2.1)
+Brevo's free plan includes transactional email. Its current sender policy may
+temporarily substitute an authenticated provider sender for a verified free-mail
+address. This is not a permanent deliverability guarantee. Verify your sender and
+transactional sending activation in Brevo, disable link tracking, and test before
+promising email delivery. Set EMAIL_PROVIDER="brevo" and BREVO_API_KEY instead of
+the Resend credentials. The helper ENABLE-BREVO-SANDBOX.ps1 configures only the
+existing sandbox, with a separate config and secret; it never enables live sales.
+Do not switch providers for already attempted receipts without reviewing the
+deduplication state. Brevo retries use a conservative 10-minute window.
