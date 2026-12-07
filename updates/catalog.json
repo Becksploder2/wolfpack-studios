@@ -1,0 +1,49 @@
+{
+  "schema": 1,
+  "game": "letterlocked",
+  "release": {
+    "version": "0.5.40",
+    "state": "staged",
+    "archives": [
+      {
+        "name": "Letterlocked-Windows-0.5.40-Retail.zip",
+        "kind": "full",
+        "prefix": "Letterlocked-Windows-0.5.40-Retail/",
+        "sha256": "be16a21c95e4d32976997cefb0b9aeed1b530a9e238657014e1053128c9184de",
+        "bytes": 4503834
+      },
+      {
+        "name": "Letterlocked-0.5.40-Wolfpack-Word-Patch.zip",
+        "kind": "patch",
+        "prefix": "",
+        "sha256": "3af6cddc12ef995b7fa113a3cee1a3181e5e44c54f6e57e32f59364d33899e7a",
+        "bytes": 727331
+      }
+    ],
+    "files": [
+      {
+        "path": "Letterlocked.exe",
+        "sha256": "2b122d893f60e6176c9f96df7f4ee8943ae83de46aeb62e9d23b89b7688cd84e"
+      },
+      {
+        "path": "words.txt",
+        "sha256": "ca83ec4aac8572b0126385b1695fe65b5cecc445cfaa2740a9355087290e9026"
+      }
+    ]
+  },
+  "known_versions": [
+    {
+      "version": "0.5.38",
+      "exe_sha256": "9a5f6d4e304fc66815ba1e50b1abef12a3bf98a96dfef0457d69ffdb95a260ad"
+    },
+    {
+      "version": "0.5.39",
+      "exe_sha256": "71420250d5d0110fbdf09ee53bd4422cd79de9c606ee7a4008674a48c0a3bdac"
+    },
+    {
+      "version": "0.5.40",
+      "exe_sha256": "2b122d893f60e6176c9f96df7f4ee8943ae83de46aeb62e9d23b89b7688cd84e"
+    }
+  ],
+  "note": "0.5.40 is a test candidate. Retail checkout has not been confirmed open."
+}
