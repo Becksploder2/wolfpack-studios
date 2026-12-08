@@ -1,0 +1,38 @@
+name: Build Wolfpack Studios macOS Launcher
+on:
+  push:
+    branches: [main]
+    paths: ['launcher/macos/**','.github/workflows/build-mac-launcher.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile native universal launcher
+        shell: bash
+        run: |
+          set -euo pipefail
+          app="Wolfpack Studios Launcher.app"
+          mkdir -p "$app/Contents/MacOS"
+          cp launcher/macos/Info.plist "$app/Contents/Info.plist"
+          xcrun swiftc -parse-as-library -swift-version 5 -target arm64-apple-macos13.0 -O launcher/macos/Launcher.swift -o arm64
+          xcrun swiftc -parse-as-library -swift-version 5 -target x86_64-apple-macos13.0 -O launcher/macos/Launcher.swift -o x64
+          lipo -create arm64 x64 -output "$app/Contents/MacOS/WPSLauncher"
+          chmod +x "$app/Contents/MacOS/WPSLauncher"
+          lipo -verify_arch arm64 x86_64 "$app/Contents/MacOS/WPSLauncher"
+          codesign --force --sign - "$app"
+          codesign --verify --strict "$app"
+          ditto -c -k --keepParent "$app" Wolfpack-Studios-Launcher-0.4.0-macOS.zip
+          shasum -a 256 Wolfpack-Studios-Launcher-0.4.0-macOS.zip > SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Wolfpack-Studios-Launcher-0.4.0-macOS
+          path: Wolfpack-Studios-Launcher-0.4.0-macOS.zip
+      - name: Publish compiled launcher alpha
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create launcher-0.4.0-macos Wolfpack-Studios-Launcher-0.4.0-macOS.zip SHA256SUMS.txt --target "$GITHUB_SHA" --prerelease --latest=false --title "Wolfpack Studios Launcher 0.4.0 (macOS alpha)" --notes "Native universal macOS launcher. Checks and installs SimsCraft alpha versions. Windows-only games are not executable on macOS. Not notarized; live UI testing remains outstanding."
