@@ -1,36 +1,36 @@
 {
-  "schema": 1,
+  "schema": 2,
   "game": "beyond-the-ring",
   "release": {
-    "version": "0.9.25",
+    "version": "0.9.44",
     "state": "staged",
     "archives": [
       {
-        "name": "BeyondTheRing_Alpha_0.9.25_WWE_Contract_Protection.zip",
+        "name": "BeyondTheRing_Alpha_0.9.44_Championships_and_Inbox.zip",
         "kind": "full",
-        "prefix": "BTR_0.9.16/",
-        "sha256": "2cef292c8bcd82105001bbe1a5b19a86687ae4e1af75defa020d3fe48e6d8632",
-        "bytes": 59814809
+        "prefix": "BTR_0.9.44/",
+        "sha256": "05216302f6c78fd8016ce69f324fc6ecbb795e5e519ddff560f12ed966ca4c99",
+        "bytes": 60177712
       }
     ],
     "files": [
       {
-        "path": "Start_BTR.bat",
-        "sha256": "3c72e445fe05249bc59b7580a0be45b101e66be3d280480f0e128bef73dac7ab"
+        "path": "BeyondTheRing.exe",
+        "sha256": "b174950ff3a09d58b5a91e3d39dc1a0883d8e6d84562047b68aa2b3aa7465cbc"
       },
       {
         "path": "desktop.py",
-        "sha256": "e972fbec78db182e7aaa12e4f611f624918489be456276df57cafaddf7768731"
+        "sha256": "e86cabca801b6767190d3f7b79ca9ee99ccbc086f3456d8f00e2265f27b241fd"
       },
       {
         "path": "btr.py",
-        "sha256": "798a95857e22155f2f6c4e3e220497dbc206f13cf7d403a62d4af4ca47b9f7bd"
+        "sha256": "c30b0d2ffe627d5c1c616b902f43df63fb6498db101f032605164da66f2fe4fd"
       },
       {
         "path": "README.txt",
-        "sha256": "f6ab2b8e4a1bca27e62c3580a12fd1618ee80c061c8db62c240e7b97cdb4361c"
+        "sha256": "f0f34c6c69f49f919fba8b4d33fbb0f1008182e1018e36b5a2c8dcbac5dce56b"
       }
     ]
   },
-  "note": "Freeware alpha, local testing only. No public download published."
+  "note": "Freeware alpha; staged pending verified public hosting."
 }
