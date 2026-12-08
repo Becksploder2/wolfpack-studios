@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "app": "simscraft",
+  "release": {
+    "version": "2026.12.08",
+    "channel": "alpha",
+    "state": "published",
+    "platforms": {
+      "windows-x64": {
+        "name": "Simcraft-Studio-Windows-Portable.zip",
+        "url": "https://github.com/Becksploder2/Simscraft-Windows/releases/download/mods-center-alpha-20261208/Simcraft-Studio-Windows-Portable.zip",
+        "sha256": "ba01e85a027d58d483568e62cf169f150ee8bb15342cae60fb3f23614b25653d",
+        "bytes": 193113088
+      },
+      "macos-arm64": {
+        "name": "SimsCraft-macOS-Apple-Silicon.zip",
+        "url": "https://github.com/Becksploder2/simcraft-studio-mac/releases/download/mods-center-alpha-20261208/SimsCraft-macOS-Apple-Silicon.zip",
+        "sha256": "6327634d11ea781090a25c3cd9c71009a5852a142364c9c36d9c60d560d41be5",
+        "bytes": 16339249
+      },
+      "macos-x64": {
+        "name": "SimsCraft-macOS-Intel.zip",
+        "url": "https://github.com/Becksploder2/simcraft-studio-mac/releases/download/mods-center-alpha-20261208/SimsCraft-macOS-Intel.zip",
+        "sha256": "a88a8b92cf10dc832c8a4714383eab6f16772d0a96e6e12bb1ac41edbadd68ba",
+        "bytes": 17169672
+      }
+    }
+  },
+  "note": "Mods Center alpha includes SimSort and ModWatch. SaveSync not included. Installs side-by-side; test before use."
+}
