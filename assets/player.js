@@ -106,6 +106,19 @@ const m=x===activeSlot&&activeSlot?media(x,Math.min(t,x.contentEndMs-1)):media(x
 const k=JSON.stringify([station.number,x?.startMs,x?.id,x?.url,m?.type,enabled,m?.type==="youtube"?subtitleLanguage:null]);
 $("clock").textContent="Guide clock: "+clock(t)+" CT";
 $("onAir").textContent=(x?.premiere===true?"NEW UPLOAD · PREMIERE · ":"")+(x?.title||(fresh?"No current listing":"Schedule unavailable"));
+const watching=$("now-watching");
+if(watching){
+  const valid=!!x&&x.source!=="offair"&&Number.isFinite(x.startMs)&&Number.isFinite(x.contentEndMs)&&x.contentEndMs>x.startMs;
+  watching.hidden=!valid;
+  if(valid){
+    const elapsed=Math.max(0,Math.min(x.contentEndMs-x.startMs,t-x.startMs));
+    const remaining=Math.ceil((x.contentEndMs-x.startMs-elapsed)/60000);
+    $("watch-progress").value=Math.round(100*elapsed/(x.contentEndMs-x.startMs));
+    $("watch-timing").textContent=clock(x.startMs)+" – "+clock(x.contentEndMs)+" CT · "+remaining+" min remaining (scheduled)";
+    const next=fresh?slots.find(s=>s.startMs>=x.endMs&&s.source!=="offair"):null;
+    $("watch-next").textContent=next?"Up next · "+next.title+" · "+clock(next.startMs)+" CT":"Up next · "+(fresh?"No later listing returned":"Awaiting fresh guide");
+  }
+}
 $("play").disabled=!m||ytBlocked||m.type==="archive";
 $("external").hidden=!m;
 if(m?.type==="youtube"){$("external").href="https://www.youtube.com/watch?v="+x.id;$("external").textContent="Open on YouTube";}
@@ -140,3 +153,4 @@ async function tune(){try{if(!roster.length){const j=await get("/stations");if(j
 $("load").onclick=tune;$("refresh").onclick=()=>refresh();$("play").onclick=()=>{if(ytBlocked||activeSlot?.source==="archive")return;if(ytReady&&yt){try{yt.unMute();yt.playVideo();playbackStatus("Starting playback with sound…");return;}catch{}}const video=$("player").querySelector("video");if(video){video.muted=false;video.play().catch(()=>playbackStatus('Use the video controls to start playback.'));return;}enabled=true;key="";resetMedia();tick();};$("channel").onkeydown=e=>{if(e.key==="Enter")tune();};document.querySelectorAll("[data-channel]").forEach(b=>b.onclick=()=>{$("channel").value=b.dataset.channel;tune();});const initial=new URLSearchParams(location.search).get("channel");if(initial&&/^\d{1,4}$/.test(initial))$("channel").value=initial;
 setInterval(tick,1000);setInterval(()=>refresh(),30000);document.addEventListener("visibilitychange",()=>{if(!document.hidden)refresh();});tune();
 })();
+

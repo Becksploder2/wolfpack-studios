@@ -1,0 +1,38 @@
+/* Shared Arcadia guide skins. All art is from the existing Arcadia theme pack. */
+.epg-shell {
+  --guide-art:url(guide-themes/parity_wolfpack.png);--guide-base:#100b11;--guide-panel:24,15,22;--guide-highlight:107,26,48;--guide-accent:#ff526c;--guide-trim:#b94860;
+  background:linear-gradient(110deg,rgba(7,8,12,.25),rgba(7,8,12,.48)),var(--guide-art) center/cover no-repeat,var(--guide-base);
+  border-color:var(--guide-trim);box-shadow:0 12px 32px #0005;
+}
+.epg-shell[data-theme="charlotte"]{--guide-art:url(guide-themes/theme_charlotte.webp);--guide-base:#0a2016;--guide-panel:8,36,25;--guide-highlight:25,87,57;--guide-accent:#f9d27a;--guide-trim:#bfa46b}
+.epg-shell[data-theme="hpu"]{--guide-art:repeating-linear-gradient(135deg,#102e50 0 32px,#102442 32px 65px);--guide-base:#07192e;--guide-panel:12,30,54;--guide-highlight:33,70,112;--guide-accent:#ffda75;--guide-trim:#cbb36a}
+.epg-shell[data-theme="uconn"]{--guide-art:url(guide-themes/theme_uconn.webp);--guide-base:#0b1e3a;--guide-panel:12,27,54;--guide-highlight:36,64,100;--guide-accent:#e0ecff;--guide-trim:#9bacc4}
+.epg-shell[data-theme="ecu"]{--guide-art:url(guide-themes/theme_ecu.webp);--guide-base:#22122f;--guide-panel:35,16,53;--guide-highlight:77,38,114;--guide-accent:#ffcf55;--guide-trim:#bea555}
+.epg-shell[data-theme="arcadia"]{--guide-art:url(guide-themes/parity_arcadia.png);--guide-base:#091918;--guide-panel:10,31,28;--guide-highlight:27,77,60;--guide-accent:#66f0ad;--guide-trim:#449a79}
+.epg-shell .epg-tools{background:linear-gradient(100deg,rgba(var(--guide-highlight),.92),rgba(var(--guide-panel),.75));border-color:var(--guide-trim)}
+.epg-shell .epg-note{background:rgba(var(--guide-panel),.84);color:#f1f2f5}
+.epg-shell .epg-header{background:rgba(var(--guide-panel),.97);border-color:var(--guide-accent)}
+.epg-shell .epg-channel{background:rgba(var(--guide-panel),.96);border-color:var(--guide-trim)}
+.epg-shell .epg-logo{background:rgba(var(--guide-highlight),.94);border-color:var(--guide-trim)}
+.epg-shell .epg-logo img{background:rgba(var(--guide-panel),.96)}
+.epg-shell .epg-row.selected .epg-channel{background:rgba(var(--guide-highlight),.98);border-right-color:var(--guide-accent)}
+.epg-shell .epg-axis,.epg-shell .epg-track{background:repeating-linear-gradient(to right,#ffffff20 0 1px,transparent 1px 150px),rgba(var(--guide-panel),.36)}
+.epg-shell .epg-program{background:linear-gradient(145deg,rgba(var(--guide-panel),.87),rgba(var(--guide-panel),.72));border-color:#ffffff47}
+.epg-shell .epg-program.on-now{background:linear-gradient(145deg,rgba(var(--guide-highlight),.96),rgba(var(--guide-panel),.91));border-color:var(--guide-trim)}
+.epg-shell .epg-program:hover,.epg-shell .epg-channel:hover,.epg-shell .epg-program:focus-visible,.epg-shell .epg-channel:focus-visible{outline-color:var(--guide-accent);background:rgba(var(--guide-highlight),.98)}
+.epg-shell .epg-now,.epg-shell .epg-now-head{background:var(--guide-accent)}
+.epg-shell .epg-clock,.epg-shell .epg-label{color:var(--guide-accent)}
+.epg-shell .epg-scroll{scrollbar-color:var(--guide-trim) var(--guide-base)}
+.epg-shell .epg-tools .btn{border:1px solid var(--guide-trim);background:rgba(var(--guide-panel),.86);color:white}
+.epg-shell .epg-tools .btn:focus-visible,.guide-theme select:focus-visible{outline:2px solid var(--guide-accent);outline-offset:2px}
+.guide-theme{display:flex;align-items:center;gap:8px;font-size:12px;color:#fff}
+.guide-theme select{font:inherit;color:white;background:var(--guide-base);border:1px solid var(--guide-trim);padding:9px 10px;border-radius:5px;max-width:100%}
+.now-watching{padding:12px 14px;border:1px solid #51404b;border-radius:8px;margin:12px 0;background:#16151c}
+.now-watching-label{font-size:11px;font-weight:800;letter-spacing:.11em;color:#ff93a1}
+.now-watching progress{width:100%;height:8px;accent-color:#f1435e;display:block;margin:8px 0}
+.now-watching .watch-timing{font-size:12px;color:#c8c9d0}
+.now-watching .watch-next{font-size:13px;margin:9px 0 0;color:#e9eaf0}
+/* Sticky station labels must completely mask scrolled-under program text. */
+.epg-shell .epg-channel,.epg-shell .epg-header{background:rgb(var(--guide-panel))}
+.epg-shell .epg-row.selected .epg-channel{background:rgb(var(--guide-highlight))}
+.epg-shell .epg-channel:hover,.epg-shell .epg-channel:focus-visible{background:rgb(var(--guide-highlight))}
