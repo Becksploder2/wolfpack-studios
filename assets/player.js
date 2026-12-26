@@ -85,7 +85,9 @@ function sameOccurrence(a,b){
 return a&&b&&a.source===b.source&&(a.source==="youtube"?a.id===b.id:a.url===b.url)
 &&a.startMs<b.contentEndMs&&b.startMs<a.contentEndMs;
 }
+function seasonalOffAir(x){return x?.source==="offair"&&String(x.title||"").startsWith("Ch 25 is now off air.");}
 function currentMedia(t,fresh,listing){
+if(fresh&&seasonalOffAir(listing))return listing;
 if(activeSlot){
     if(!fresh||!listing||performance.now()<activeUntil)return activeSlot;
     // If the same airing was extended, keep the buffer and original media position.
@@ -125,7 +127,7 @@ if(m?.type==="youtube"){$("external").href="https://www.youtube.com/watch?v="+x.
 else if(m?.type==="archive"){$("external").href=m.external;$("external").textContent="Open on Internet Archive";}
 if(k!==key){
     resetMedia();key=k;$("play").disabled=!m||m.type==="archive";
-    if(!m||!enabled)empty(!fresh?"Waiting for a fresh shared schedule":m?"Press Play current program":x&&t>=x.contentEndMs?"Station break":"No playable listing");
+    if(!m||!enabled)empty(fresh&&seasonalOffAir(x)?x.title:!fresh?"Waiting for a fresh shared schedule":m?"Press Play current program":x&&t>=x.contentEndMs?"Station break":"No playable listing");
     else{
         activeSlot={...x};activeUntil=performance.now()+Math.max(0,x.contentEndMs-t);
         const el=document.createElement("iframe");
@@ -151,6 +153,31 @@ $("guideItems").replaceChildren(...visible.map(s=>{const d=document.createElemen
 async function refresh(change=false){if(!station||loading&&!change)return;const ticket=++seq,s=station;loading=true;if(change){resetMedia();slots=[];stamp=0;key="";guideKey="";tick();}try{const a=performance.now(),j=await get("/schedule/"+s.number+"?hours=6"),b=performance.now();if(ticket!==seq)return;if(j.schema!==1||j.channel!==s.number||j.channelId!==s.id||j.privateTest||!j.revision||!Number.isFinite(j.serverNowMs)||!Array.isArray(j.slots))throw Error("Schedule identity mismatch");let end=-Infinity;for(const x of j.slots){if(![x.startMs,x.endMs,x.contentEndMs].every(Number.isFinite)||x.startMs<end||x.contentEndMs<=x.startMs||x.endMs<x.contentEndMs)throw Error("Invalid schedule slot");end=x.endMs;}slots=j.slots;anchor=j.serverNowMs+(b-a)/2;stamp=b;revision=j.revision;status("Shared schedule · "+revision);tick();}catch(e){if(ticket===seq)status("Guide refresh failed · "+e.message+(activeSlot?" · playback kept":""));}finally{if(ticket===seq)loading=false;}}
 async function tune(){try{if(!roster.length){const j=await get("/stations");if(j.schema!==1||!Array.isArray(j.stations))throw Error("Roster schema mismatch");roster=j.stations.filter(s=>s.active!==false);}const n=Number($("channel").value),s=roster.find(s=>s.number===n);if(!s)throw Error("Channel unavailable");const changed=station?.number!==s.number;station=s;$("stationName").textContent="CH "+s.display+" — "+s.name;await refresh(changed);}catch(e){status(e.message);}}
 $("load").onclick=tune;$("refresh").onclick=()=>refresh();$("play").onclick=()=>{if(ytBlocked||activeSlot?.source==="archive")return;if(ytReady&&yt){try{yt.unMute();yt.playVideo();playbackStatus("Starting playback with sound…");return;}catch{}}const video=$("player").querySelector("video");if(video){video.muted=false;video.play().catch(()=>playbackStatus('Use the video controls to start playback.'));return;}enabled=true;key="";resetMedia();tick();};$("channel").onkeydown=e=>{if(e.key==="Enter")tune();};document.querySelectorAll("[data-channel]").forEach(b=>b.onclick=()=>{$("channel").value=b.dataset.channel;tune();});const initial=new URLSearchParams(location.search).get("channel");if(initial&&/^\d{1,4}$/.test(initial))$("channel").value=initial;
+// Anonymous, per-launch audience estimate. No cookies or persistent device ID.
+let audienceSession='';try{audienceSession=Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,'0')).join('')}catch{}
+let audienceOff=false,audienceCapability=false,audienceNextCapability=0,audienceBusy=false,audienceLastMinute=-1,audienceProbe=null;
+try{audienceOff=localStorage.getItem('wptvAudienceOptOut')==='1';if(new URLSearchParams(location.search).get('analytics')==='off'){audienceOff=true;localStorage.setItem('wptvAudienceOptOut','1');}}catch{}
+const audienceControl=document.createElement('label'),audienceCheck=document.createElement('input');
+audienceCheck.type='checkbox';audienceCheck.checked=audienceOff;
+audienceCheck.onchange=()=>{audienceOff=audienceCheck.checked;audienceProbe=null;try{localStorage.setItem('wptvAudienceOptOut',audienceOff?'1':'0')}catch{}};
+audienceControl.append(audienceCheck,document.createTextNode(' Exclude this browser from anonymous audience estimates (recommended for owner testing)'));language.append(audienceControl);
+async function audienceTick(){
+ if(!audienceSession||audienceOff||document.hidden||!enabled||ytBlocked||!ytReady||!yt||activeSlot?.source!=='youtube'||!station){audienceProbe=null;return;}
+ const slot=activeSlot,ch=station.number,generation=mediaSeq,wall=performance.now();
+ let position;try{if(yt.getPlayerState()!==1){audienceProbe=null;return;}const data=yt.getVideoData();if(data?.video_id!==slot.id){audienceProbe=null;return;}position=yt.getCurrentTime();}catch{audienceProbe=null;return;}
+ if(!Number.isFinite(position)){audienceProbe=null;return;}
+ const previous=audienceProbe;audienceProbe={ch,start:slot.startMs,generation,position,wall};
+ if(!previous||previous.ch!==ch||previous.start!==slot.startMs||previous.generation!==generation||position-previous.position<4||wall-previous.wall<5000||wall-previous.wall>45000)return;
+ if(audienceBusy)return;const minute=Math.floor(now()/60000);if(minute===audienceLastMinute||now()>=slot.contentEndMs)return;audienceBusy=true;
+ try{
+  if(!audienceCapability&&wall>=audienceNextCapability){audienceNextCapability=wall+300000;try{const root=await get('/');audienceCapability=root.ownerAnalytics===true;}catch{}}
+  if(!audienceCapability||audienceOff||document.hidden||mediaSeq!==generation||activeSlot?.startMs!==slot.startMs||station?.number!==ch)return;
+  if(yt.getPlayerState()!==1)return;audienceLastMinute=minute;
+  await fetch(API+'/analytics/heartbeat',{method:'POST',credentials:'omit',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify({session:audienceSession,platform:'web',channel:ch,startMs:slot.startMs,privateTest:false,playing:true}),signal:AbortSignal.timeout(6000)});
+ }catch{}finally{audienceBusy=false}
+}
+setInterval(audienceTick,15000);
+
 setInterval(tick,1000);setInterval(()=>refresh(),30000);document.addEventListener("visibilitychange",()=>{if(!document.hidden)refresh();});tune();
 })();
 
